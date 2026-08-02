@@ -2173,6 +2173,10 @@ window.addEventListener('load',async()=>{
     DB=fixDB(lload()||JSON.parse(JSON.stringify(DEF)));
   }finally{
     hideLoading();
+    // وضع التسجيل الذاتي: لو الرابط فيه #register نعرض شاشة التسجيل بدل الدخول
+    if(typeof isRegMode==='function'&&isRegMode()){
+      if(typeof showRegScreen==='function'){showRegScreen();return;}
+    }
     try{
       let sid=sessionStorage.getItem('cu_id'),spw=sessionStorage.getItem('cu_pw');
       if(sid&&spw&&DB){
@@ -2268,6 +2272,7 @@ function fixDB(d){
   if(!Array.isArray(d.activityLog))d.activityLog=[];
   // v3
   if(!Array.isArray(d.followUps))d.followUps=[];
+  if(!Array.isArray(d.pendingReg))d.pendingReg=[];
   if(!Array.isArray(d.groupArchive))d.groupArchive=[];
   if(!Array.isArray(d.archives))d.archives=[];
   let tk=todayKey();
@@ -2300,7 +2305,7 @@ function _accumulatePending(opts){
     });
     (opts[key].remove||[]).forEach(k=>{if(!_pending[key].remove.includes(k))_pending[key].remove.push(k);});
   }
-  mp('servicesPatch');mp('membersPatch');mp('recordsPatch');mp('usersPatch');mp('followUpsPatch');
+  mp('servicesPatch');mp('membersPatch');mp('recordsPatch');mp('usersPatch');mp('followUpsPatch');mp('pendingRegPatch');
   if(opts.groupArchiveAdd)_pending.groupArchiveAdd=(_pending.groupArchiveAdd||[]).concat(opts.groupArchiveAdd);
   if(opts.archivesAdd)_pending.archivesAdd=(_pending.archivesAdd||[]).concat(opts.archivesAdd);
   if(opts.closedGroupsAdd)_pending.closedGroupsAdd=Object.assign({},_pending.closedGroupsAdd||{},opts.closedGroupsAdd);
@@ -2353,6 +2358,7 @@ function _applyPendingMerge(cl){
   DB.records=applyPatch(cl.records,_pending.recordsPatch,recordKey);
   DB.users=applyPatch(cl.users,_pending.usersPatch,userKey);
   DB.followUps=applyPatch(cl.followUps,_pending.followUpsPatch,followUpKey);
+  DB.pendingReg=applyPatch(cl.pendingReg,_pending.pendingRegPatch,function(r){return r.id;});
   DB.groupArchive=mergeArr(cl.groupArchive||[],_pending.groupArchiveAdd||[],groupArchKey);
   DB.archives=mergeArr(cl.archives||[],_pending.archivesAdd||[],archiveKey);
   DB.activityLog=mergeLog(cl.activityLog,DB.activityLog);
@@ -4849,6 +4855,369 @@ if(_origDeleteMember){
     }
     return _origDeleteMember(code,name);
   };
+}
+</script>
+
+
+<script>
+'use strict';
+/* ============================================================
+   V3 REGISTRATION MODULE — التسجيل الذاتي
+   رابط واحد (#register) — المخدوم يكتب كود الخدمة، النظام يعرف الخدمة
+   الطلب يروح لقائمة انتظار → مسئول الخدمة يوافق/يرفض/يوزّع على خادم
+   الأكواد مخزّنة هاش (regHash) لكل خدمة، قابلة للتغيير، بدون تكرار
+   ============================================================ */
+
+const REG_SALT='reg_v3::';
+async function _regHash(code){
+  let buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(REG_SALT+code));
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+// إيجاد الخدمة من كود التسجيل (بمقارنة الهاش)
+async function serviceByRegCode(code){
+  let h=await _regHash((code||'').trim());
+  return (DB.services||[]).find(s=>s.regHash&&s.regHash===h)||null;
+}
+
+// ===== شاشة التسجيل العامة =====
+function isRegMode(){
+  try{return (location.hash||'').indexOf('register')>=0;}catch(e){return false;}
+}
+function showRegScreen(){
+  // نخفي البوابة وشاشة الدخول
+  let g=document.getElementById('gateScreen');if(g)g.style.display='none';
+  let ls=document.getElementById('loginScreen');if(ls)ls.classList.add('hidden');
+  let host=document.getElementById('regScreen');
+  if(!host){
+    host=document.createElement('div');
+    host.id='regScreen';
+    host.style.cssText='position:fixed;inset:0;z-index:6000;background:linear-gradient(135deg,#065f46,#047857);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto';
+    document.body.appendChild(host);
+  }
+  host.style.display='flex';
+  host.innerHTML=`
+    <div style="background:#fff;border-radius:16px;padding:28px 24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);max-height:92vh;overflow:auto">
+      <div style="text-align:center;margin-bottom:16px">
+        <div style="font-size:38px">✝️</div>
+        <div style="font-weight:800;font-size:18px;color:#065f46">تسجيل مخدوم جديد</div>
+        <div style="font-size:12px;color:#6b7280;margin-top:3px">اكتب كود الخدمة اللي وصلك</div>
+      </div>
+      <div id="regStep1">
+        <div id="regCodeErr" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;text-align:center"></div>
+        <input type="password" id="regCodeInput" placeholder="كود الخدمة" onkeydown="if(event.key==='Enter')regCheckCode()" style="width:100%;padding:11px 14px;border:1.5px solid #d1d5db;border-radius:9px;font-size:14px;text-align:center;margin-bottom:10px;box-sizing:border-box">
+        <button onclick="regCheckCode()" style="width:100%;padding:11px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:700;cursor:pointer">التالي</button>
+      </div>
+      <div id="regStep2" style="display:none"></div>
+    </div>`;
+}
+async function regCheckCode(){
+  let code=(document.getElementById('regCodeInput').value||'').trim();
+  let err=document.getElementById('regCodeErr');
+  let svc=await serviceByRegCode(code);
+  if(!svc){err.style.display='block';err.textContent='✕ الكود غلط';document.getElementById('regCodeInput').value='';return;}
+  err.style.display='none';
+  _regSvc=svc;
+  renderRegForm(svc);
+}
+let _regSvc=null;
+function renderRegForm(svc){
+  document.getElementById('regStep1').style.display='none';
+  let step2=document.getElementById('regStep2');
+  step2.style.display='block';
+  let isFam=svc.type==='family';
+  let isTheatre=svc.type==='theatre';
+  let grades=(typeof gradesForService==='function')?gradesForService(svc.id):[];
+  step2.innerHTML=`
+    <div style="background:#ecfdf5;border-radius:8px;padding:8px;text-align:center;font-size:12px;color:#065f46;font-weight:700;margin-bottom:12px">خدمة: ${svc.name}</div>
+    <div id="regFormErr" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px"></div>
+    <div style="display:flex;flex-direction:column;gap:9px">
+      <div><label style="font-size:12px;color:#374151;font-weight:600">الاسم *</label>
+        <input id="rf_name" placeholder="الاسم الكامل" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+      <div><label style="font-size:12px;color:#374151;font-weight:600">التليفون</label>
+        <input id="rf_phone" placeholder="01x..." style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+      ${isTheatre?`
+        <div><label style="font-size:12px;color:#374151;font-weight:600">القسم *</label>
+          <select id="rf_section" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box">
+            ${(svc.sections||[]).map(s=>`<option>${s}</option>`).join('')}
+          </select></div>
+        <div><label style="font-size:12px;color:#374151;font-weight:600">السنة الدراسية *</label>
+          <select id="rf_grade" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box">
+            ${GRADE_ORDER.map(g=>`<option>${g}</option>`).join('')}
+          </select></div>
+      `:isFam?`
+        <div><label style="font-size:12px;color:#374151;font-weight:600">الحالة الاجتماعية</label>
+          <select id="rf_marital" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box">
+            <option>متزوج</option><option>متزوجة</option><option>أرمل</option><option>أرملة</option>
+          </select></div>
+        <div><label style="font-size:12px;color:#374151;font-weight:600">اسم الزوج / الزوجة</label>
+          <input id="rf_spouse" placeholder="اسم الشريك" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+        <div><label style="font-size:12px;color:#374151;font-weight:600">سنين الزواج</label>
+          <input id="rf_years" type="number" min="0" placeholder="رقم" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+        <div><label style="font-size:12px;color:#374151;font-weight:600">المهنة</label>
+          <input id="rf_job" placeholder="شغلته" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+      `:`
+        <div><label style="font-size:12px;color:#374151;font-weight:600">السنة الدراسية *</label>
+          <select id="rf_grade" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box">
+            ${grades.map(g=>`<option>${g}</option>`).join('')}
+          </select></div>
+      `}
+      <div><label style="font-size:12px;color:#374151;font-weight:600">تاريخ الميلاد</label>
+        <input id="rf_dob" type="date" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+      <div><label style="font-size:12px;color:#374151;font-weight:600">أب الاعتراف</label>
+        <input id="rf_father" placeholder="اختياري" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+      <div><label style="font-size:12px;color:#374151;font-weight:600">العنوان</label>
+        <input id="rf_addr" placeholder="اختياري" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+    </div>
+    <button onclick="regSubmit()" style="width:100%;padding:12px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:700;cursor:pointer;margin-top:14px">إرسال طلب التسجيل</button>
+    <button onclick="location.hash='';location.reload()" style="width:100%;padding:9px;background:transparent;color:#6b7280;border:none;font-size:12px;cursor:pointer;margin-top:6px">إلغاء</button>`;
+}
+async function regSubmit(){
+  let svc=_regSvc;if(!svc)return;
+  let name=(document.getElementById('rf_name').value||'').trim();
+  let err=document.getElementById('regFormErr');
+  if(!name){err.style.display='block';err.textContent='الاسم مطلوب';return;}
+  let req={
+    id:'reg_'+Date.now()+'_'+Math.random().toString(36).slice(2,6),
+    ts:Date.now(),serviceId:svc.id,serviceName:svc.name,serviceType:svc.type||'regular',
+    name,phone:(document.getElementById('rf_phone').value||'').trim(),
+    dob:(document.getElementById('rf_dob')||{}).value||'',
+    father:(document.getElementById('rf_father')||{}).value||'',
+    addr:(document.getElementById('rf_addr')||{}).value||'',
+    status:'pending'
+  };
+  if(svc.type==='theatre'){
+    req.grade=(document.getElementById('rf_grade')||{}).value||'';
+    req.sectionId=(document.getElementById('rf_section')||{}).value||'';
+  }else if(svc.type==='family'){
+    req.grade='تخرج';
+    req.maritalStatus=(document.getElementById('rf_marital')||{}).value||'متزوج';
+    req.spouseName=(document.getElementById('rf_spouse')||{}).value||'';
+    req.marriageYears=(document.getElementById('rf_years')||{}).value||'';
+    req.job=(document.getElementById('rf_job')||{}).value||'';
+  }else{
+    req.grade=(document.getElementById('rf_grade')||{}).value||'';
+  }
+  if(!DB.pendingReg)DB.pendingReg=[];
+  DB.pendingReg.push(req);
+  try{await saveDB({pendingRegPatch:{upsert:[req]}});}catch(e){}
+  // شاشة شكر
+  let step2=document.getElementById('regStep2');
+  step2.innerHTML=`
+    <div style="text-align:center;padding:20px 10px">
+      <div style="font-size:46px">✅</div>
+      <div style="font-weight:800;font-size:16px;color:#065f46;margin:10px 0">تم إرسال طلبك</div>
+      <div style="font-size:13px;color:#6b7280;line-height:1.6">طلب تسجيلك وصل لمسئول الخدمة. هيراجعه ويفعّل حسابك قريبًا.</div>
+      <button onclick="location.hash='';location.reload()" style="margin-top:16px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">تمام</button>
+    </div>`;
+}
+
+// ===== قائمة الانتظار: تظهر لمسئول الخدمة (والعام) =====
+function myPendingRegs(){
+  let all=(DB.pendingReg||[]).filter(r=>r.status==='pending');
+  if(isSuperAdmin())return all;
+  if(isServiceAdmin())return all.filter(r=>r.serviceId===currentUser.serviceId);
+  // مسئول قسم المسرح: طلبات قسمه
+  if(currentUser.role==='section_admin')return all.filter(r=>r.serviceId===currentUser.serviceId&&r.sectionId===currentUser.sectionId);
+  if(currentUser.role==='category_admin')return all.filter(r=>r.serviceId===currentUser.serviceId);
+  return [];
+}
+function pendingRegCount(){return myPendingRegs().length;}
+
+function renderPendingRegPage(container){
+  let regs=myPendingRegs().sort((a,b)=>a.ts-b.ts);
+  container.innerHTML=`
+    <div class="card">
+      <div class="card-title">📥 تسجيلات جديدة في انتظار الموافقة (${regs.length})
+        ${regs.length?`<button class="btn br" style="font-size:10px;padding:3px 8px;margin-right:8px" onclick="clearAllPendingReg()">🗑 مسح الكل</button>`:''}
+      </div>
+      ${regs.length?`<div style="display:flex;flex-direction:column;gap:8px">
+        ${regs.map(r=>`<div style="border:1px solid var(--bd);border-radius:9px;padding:10px">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px">
+            <span style="font-weight:800;font-size:13px">${r.name}</span>
+            <span class="tag tag-p">${r.serviceName}${r.grade?' — '+r.grade:''}${r.sectionId?' / '+r.sectionId:''}</span>
+          </div>
+          <div style="font-size:11px;color:var(--txm);display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+            ${r.phone?`<span>📞 ${r.phone}</span>`:''}
+            ${r.dob?`<span>🎂 ${r.dob}</span>`:''}
+            ${r.father?`<span>أب اعتراف: ${r.father}</span>`:''}
+            ${r.addr?`<span>📍 ${r.addr}</span>`:''}
+            ${r.spouseName?`<span>💍 ${r.spouseName}${r.marriageYears?' ('+r.marriageYears+' سنة)':''}</span>`:''}
+            ${r.job?`<span>💼 ${r.job}</span>`:''}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn bg" style="font-size:11px;padding:5px 10px" onclick="openApproveReg('${r.id}')">✓ موافقة وتوزيع</button>
+            <button class="btn br" style="font-size:11px;padding:5px 10px" onclick="rejectReg('${r.id}')">✕ رفض</button>
+          </div>
+        </div>`).join('')}
+      </div>`:'<div style="text-align:center;color:var(--txm);padding:20px">لا يوجد تسجيلات جديدة</div>'}
+    </div>`;
+}
+
+// موافقة: تفتح اختيار الخادم ثم تنشئ العضو
+function openApproveReg(id){
+  let r=(DB.pendingReg||[]).find(x=>x.id===id);if(!r)return;
+  // الخدام المتاحون في الخدمة (وللمسرح: نفس القسم)
+  let servants=(DB.users||[]).filter(u=>u.active!==false&&(u.role==='servant'||u.role==='theatre_servant')&&u.serviceId===r.serviceId
+    &&(!r.sectionId||u.sectionId===r.sectionId)
+    &&(!r.grade||r.serviceType==='family'||!u.year||u.year===r.grade));
+  let box=document.getElementById('memberModalBox');
+  box.classList.remove('wide');
+  box.innerHTML=`
+    <div class="modal-title">✓ تفعيل: ${r.name}</div>
+    <div class="status-bar info" style="font-size:12px;margin-bottom:10px">${r.serviceName}${r.grade?' — '+r.grade:''}${r.sectionId?' / '+r.sectionId:''}</div>
+    ${servants.length?`
+      <div class="field"><label>وزّعه على الخادم</label>
+        <select id="approve_sv">${servants.map(s=>`<option value="${s.id}">${s.name}${s.year?' — '+s.year:''}</option>`).join('')}</select>
+      </div>
+      <div class="modal-btns">
+        <button class="btn bg" onclick="doApproveReg('${id}')">✓ فعّل وأضف للنظام</button>
+        <button class="btn bw" onclick="closeModal()">إلغاء</button>
+      </div>`
+    :`<div class="status-bar warn" style="font-size:12px">مفيش خدام متاحين في المرحلة دي. كوّد خادم الأول، وبعدها فعّل التسجيل.</div>
+      <div class="modal-btns"><button class="btn bw" onclick="closeModal()">تمام</button></div>`}`;
+  document.getElementById('memberModal').classList.add('on');
+}
+async function doApproveReg(id){
+  let r=(DB.pendingReg||[]).find(x=>x.id===id);if(!r)return;
+  let svId=getVal('approve_sv');
+  let sv=(DB.users||[]).find(u=>u.id===svId);if(!sv)return;
+  // نبني العضو
+  let m={
+    name:r.name,phone:r.phone||'',grade:r.grade||(sv.year||''),
+    father:r.father||'',addr:r.addr||'',dob:r.dob||'',notes:'',
+    serviceId:r.serviceId,groupId:sv.groupId,
+    sectionId:sv.sectionId||r.sectionId||'',categoryId:sv.categoryId||''
+  };
+  if(r.serviceType==='family'){
+    m.isFamily=true;m.grade='تخرج';m.maritalStatus=r.maritalStatus||'متزوج';
+    m.job=r.job||'';m.marriageYears=r.marriageYears!==''&&r.marriageYears!=null?parseInt(r.marriageYears):null;
+    m.children=[];m.spouseCode='';m.spouseName=r.spouseName||'';
+  }
+  // نشيل الطلب من القائمة ونعلّمه approved
+  let updReq=Object.assign({},r,{status:'approved'});
+  let ri=DB.pendingReg.findIndex(x=>x.id===id);if(ri>=0)DB.pendingReg[ri]=updReq;
+  logActivity('تفعيل تسجيل: '+r.name+' → '+sv.name);
+  // الكود بيتعين race-safe جوه saveDB، وبنحفظ تحديث الطلب مع بعض
+  await saveDB({pendingNewMembers:[m],pendingRegPatch:{upsert:[updReq]}});
+  closeModal();
+  if(currentTab==='pendingReg'){let c=document.getElementById('pagesArea');if(c)renderPendingRegPage(document.getElementById('rptContent')||c);}
+  toast('✓ اتفعّل '+r.name+' مع '+sv.name,'ok',true);
+  if(typeof renderCurrentPage==='function')renderCurrentPage();
+}
+async function rejectReg(id){
+  let r=(DB.pendingReg||[]).find(x=>x.id===id);if(!r)return;
+  let updReq=Object.assign({},r,{status:'rejected'});
+  let ri=DB.pendingReg.findIndex(x=>x.id===id);if(ri>=0)DB.pendingReg[ri]=updReq;
+  logActivity('رفض تسجيل: '+r.name);
+  await saveDB({pendingRegPatch:{upsert:[updReq]}});
+  renderCurrentPage();
+  toast('اترفض الطلب','warn',true);
+}
+async function clearAllPendingReg(){
+  let mine=myPendingRegs();
+  if(!mine.length)return;
+  let upd=mine.map(r=>Object.assign({},r,{status:'rejected'}));
+  upd.forEach(u=>{let i=DB.pendingReg.findIndex(x=>x.id===u.id);if(i>=0)DB.pendingReg[i]=u;});
+  logActivity('مسح كل طلبات التسجيل ('+upd.length+')');
+  await saveDB({pendingRegPatch:{upsert:upd}});
+  renderCurrentPage();
+  toast('اتمسحت كل الطلبات','warn',true);
+}
+
+// ===== ربط تاب "تسجيلات جديدة" + صفحته =====
+const _origBuildUI_reg=(typeof buildUI!=='undefined')?buildUI:null;
+buildUI=function(){
+  if(_origBuildUI_reg)_origBuildUI_reg();
+  let r=currentUser.role;
+  let canSee=isSuperAdmin()||isServiceAdmin()||r==='section_admin'||r==='category_admin';
+  if(!canSee)return;
+  let bar=document.getElementById('tabsBar');
+  if(!bar)return;
+  let cnt=pendingRegCount();
+  let btn=document.createElement('button');
+  btn.innerHTML='📥 تسجيلات جديدة'+(cnt?` <span style="background:var(--r);color:#fff;border-radius:10px;padding:1px 6px;font-size:10px">${cnt}</span>`:'');
+  btn.onclick=function(){currentTab='pendingReg';document.querySelectorAll('.tabs-bar button').forEach(b=>b.classList.remove('on'));btn.classList.add('on');renderCurrentPage();};
+  bar.appendChild(btn);
+};
+const _origRenderCurrentPage_reg=renderCurrentPage;
+renderCurrentPage=function(){
+  if(currentTab==='pendingReg'){
+    let area=document.getElementById('pagesArea');
+    if(area)renderPendingRegPage(area);
+    return;
+  }
+  return _origRenderCurrentPage_reg();
+};
+
+// ===== إدارة كود التسجيل للخدمة (المسئول العام + مسئول الخدمة) =====
+function openRegCodeManager(svcId){
+  let svc=(DB.services||[]).find(s=>s.id===svcId);if(!svc)return;
+  let box=document.getElementById('memberModalBox');
+  box.classList.remove('wide');
+  box.innerHTML=`
+    <div class="modal-title">🔑 كود تسجيل: ${svc.name}</div>
+    <div class="status-bar info" style="font-size:11px;margin-bottom:10px">الكود ده بتوزّعه على المخدومين الجدد عشان يسجّلوا نفسهم. بيتخزّن مشفّر، ومحدش يقدر يشوفه من الكود.</div>
+    <div class="field"><label>الكود الجديد</label><input id="rc_new" placeholder="اكتب كود سهل للتوزيع"></div>
+    <div id="rc_err" style="color:var(--r);font-size:11px;margin-bottom:6px"></div>
+    <div class="modal-btns">
+      <button class="btn bp" onclick="saveRegCode('${svcId}')">✓ حفظ الكود</button>
+      <button class="btn bw" onclick="closeModal()">إلغاء</button>
+    </div>`;
+  document.getElementById('memberModal').classList.add('on');
+}
+// زرار إدارة أكواد التسجيل في صفحة الخدمات (المسئول العام) + لكل خدمة
+const _origRenderServicesPage_reg=(typeof renderServicesPage!=='undefined')?renderServicesPage:null;
+renderServicesPage=function(){
+  if(_origRenderServicesPage_reg)_origRenderServicesPage_reg();
+  // نضيف زرار كود تسجيل لكل صف خدمة
+  let area=document.getElementById('pagesArea');
+  if(!area)return;
+  let rows=area.querySelectorAll?area.querySelectorAll('tbody tr'):[];
+  // fallback: نضيف زرار عام فوق لو مقدرناش نعدّل الصفوف
+  let card=area.querySelector?area.querySelector('.card'):null;
+  if(card&&!document.getElementById('regCodesBtn')){
+    let holder=card.querySelector?card.querySelector('div'):null;
+    if(holder){
+      let b=document.createElement('button');
+      b.id='regCodesBtn';b.className='btn bw';b.style.cssText='font-size:11px;margin-right:6px';
+      b.textContent='🔑 أكواد التسجيل';
+      b.onclick=openRegCodesList;
+      holder.appendChild(b);
+    }
+  }
+};
+function openRegCodesList(){
+  let svcs=(DB.services||[]);
+  let box=document.getElementById('memberModalBox');
+  box.classList.remove('wide');
+  box.innerHTML=`
+    <div class="modal-title">🔑 أكواد تسجيل الخدمات</div>
+    <div class="status-bar info" style="font-size:11px;margin-bottom:10px">كل خدمة ليها كود بتوزّعه على مخدوميها الجدد. اضغط "تغيير" لتعيين أو تحديث الكود.</div>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      ${svcs.map(s=>`<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid var(--bd);border-radius:7px;padding:7px 10px">
+        <span style="font-weight:700;font-size:12px">${s.name} ${s.regHash?'<span class="tag tag-g" style="font-size:9px">فيه كود</span>':'<span class="tag tag-r" style="font-size:9px">مفيش كود</span>'}</span>
+        <button class="btn bp" style="font-size:10px;padding:3px 9px" onclick="openRegCodeManager('${s.id}')">تغيير</button>
+      </div>`).join('')}
+    </div>
+    <div class="modal-btns"><button class="btn bw" onclick="closeModal()">إغلاق</button></div>`;
+  document.getElementById('memberModal').classList.add('on');
+}
+async function saveRegCode(svcId){
+  let code=(getVal('rc_new')||'').trim();
+  let err=document.getElementById('rc_err');
+  if(code.length<3){err.textContent='الكود قصير — 3 أحرف على الأقل';return;}
+  let h=await _regHash(code);
+  // منع التكرار بين الخدمات
+  let clash=(DB.services||[]).find(s=>s.id!==svcId&&s.regHash===h);
+  if(clash){err.textContent='الكود ده مستخدم في خدمة تانية ('+clash.name+') — اختر غيره';return;}
+  let svc=(DB.services||[]).find(s=>s.id===svcId);if(!svc)return;
+  let upd=Object.assign({},svc,{regHash:h});
+  let i=DB.services.findIndex(s=>s.id===svcId);if(i>=0)DB.services[i]=upd;
+  logActivity('تغيير كود تسجيل: '+svc.name);
+  await saveDB({servicesPatch:{upsert:[upd]}});
+  closeModal();
+  toast('✓ اتحفظ كود التسجيل','ok',true);
+  if(typeof renderServicesPage==='function'&&currentTab==='services')renderServicesPage();
 }
 </script>
 
