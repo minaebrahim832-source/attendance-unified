@@ -4955,6 +4955,14 @@ function renderRegForm(svc){
           <input id="rf_years" type="number" min="0" placeholder="رقم" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
         <div><label style="font-size:12px;color:#374151;font-weight:600">المهنة</label>
           <input id="rf_job" placeholder="شغلته" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
+        <div style="border:1px dashed #a7f3d0;border-radius:8px;padding:8px;background:#f0fdf4">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <label style="font-size:12px;color:#065f46;font-weight:700">👶 الأولاد</label>
+            <button type="button" onclick="regAddChild()" style="font-size:11px;background:#047857;color:#fff;border:none;border-radius:6px;padding:3px 9px;cursor:pointer">+ إضافة ابن/بنت</button>
+          </div>
+          <div id="rf_children"></div>
+          <div style="font-size:10px;color:#6b7280;margin-top:4px">اكتب اسم كل ابن/بنت وسنته الدراسية</div>
+        </div>
       `:`
         <div><label style="font-size:12px;color:#374151;font-weight:600">السنة الدراسية *</label>
           <select id="rf_grade" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box">
@@ -4969,7 +4977,29 @@ function renderRegForm(svc){
         <input id="rf_addr" placeholder="اختياري" style="width:100%;padding:9px 12px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;box-sizing:border-box"></div>
     </div>
     <button onclick="regSubmit()" style="width:100%;padding:12px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:700;cursor:pointer;margin-top:14px">إرسال طلب التسجيل</button>
-    <button onclick="location.hash='';location.reload()" style="width:100%;padding:9px;background:transparent;color:#6b7280;border:none;font-size:12px;cursor:pointer;margin-top:6px">إلغاء</button>`;
+    <button onclick="regResetToStart()" style="width:100%;padding:9px;background:transparent;color:#6b7280;border:none;font-size:12px;cursor:pointer;margin-top:6px">إلغاء</button>`;
+}
+// إضافة صف ابن/بنت في نموذج التسجيل
+function regAddChild(){
+  let host=document.getElementById('rf_children');if(!host)return;
+  let row=document.createElement('div');
+  row.className='rf_child_row';
+  row.style.cssText='display:flex;gap:5px;margin-bottom:5px';
+  row.innerHTML=`
+    <input class="rf_ch_name" placeholder="اسم الابن/البنت" style="flex:2;padding:7px 9px;border:1.5px solid #d1d5db;border-radius:6px;font-size:12px;box-sizing:border-box">
+    <select class="rf_ch_grade" style="flex:1;padding:7px 9px;border:1.5px solid #d1d5db;border-radius:6px;font-size:12px;box-sizing:border-box">
+      ${GRADE_ORDER.map(g=>`<option>${g}</option>`).join('')}
+    </select>
+    <button type="button" onclick="this.parentNode.remove()" style="background:#fee2e2;color:#dc2626;border:none;border-radius:6px;padding:0 9px;cursor:pointer;font-size:14px">×</button>`;
+  host.appendChild(row);
+}
+// إرجاع شاشة التسجيل لخطوة كتابة الكود (بدل الخروج للنظام)
+function regResetToStart(){
+  let s1=document.getElementById('regStep1'),s2=document.getElementById('regStep2');
+  if(s2){s2.style.display='none';s2.innerHTML='';}
+  if(s1)s1.style.display='block';
+  let ci=document.getElementById('regCodeInput');if(ci)ci.value='';
+  _regSvc=null;
 }
 async function regSubmit(){
   let svc=_regSvc;if(!svc)return;
@@ -4994,6 +5024,17 @@ async function regSubmit(){
     req.spouseName=(document.getElementById('rf_spouse')||{}).value||'';
     req.marriageYears=(document.getElementById('rf_years')||{}).value||'';
     req.job=(document.getElementById('rf_job')||{}).value||'';
+    // جمع الأولاد من النموذج
+    let kids=[];
+    let rows=document.querySelectorAll?document.querySelectorAll('#rf_children .rf_child_row'):[];
+    (rows||[]).forEach(row=>{
+      let nm=row.querySelector?(row.querySelector('.rf_ch_name')||{}).value:'';
+      if(nm&&nm.trim()){
+        let gr=row.querySelector?(row.querySelector('.rf_ch_grade')||{}).value:'';
+        kids.push({name:nm.trim(),grade:gr||'',inActivities:false});
+      }
+    });
+    req.children=kids;
   }else{
     req.grade=(document.getElementById('rf_grade')||{}).value||'';
   }
@@ -5007,7 +5048,7 @@ async function regSubmit(){
       <div style="font-size:46px">✅</div>
       <div style="font-weight:800;font-size:16px;color:#065f46;margin:10px 0">تم إرسال طلبك</div>
       <div style="font-size:13px;color:#6b7280;line-height:1.6">طلب تسجيلك وصل لمسئول الخدمة. هيراجعه ويفعّل حسابك قريبًا.</div>
-      <button onclick="location.hash='';location.reload()" style="margin-top:16px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">تمام</button>
+      <button onclick="regResetToStart()" style="margin-top:16px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">تسجيل شخص آخر</button>
     </div>`;
 }
 
@@ -5081,26 +5122,44 @@ async function doApproveReg(id){
   let r=(DB.pendingReg||[]).find(x=>x.id===id);if(!r)return;
   let svId=getVal('approve_sv');
   let sv=(DB.users||[]).find(u=>u.id===svId);if(!sv)return;
-  // نبني العضو
   let m={
     name:r.name,phone:r.phone||'',grade:r.grade||(sv.year||''),
     father:r.father||'',addr:r.addr||'',dob:r.dob||'',notes:'',
     serviceId:r.serviceId,groupId:sv.groupId,
     sectionId:sv.sectionId||r.sectionId||'',categoryId:sv.categoryId||''
   };
+  let pendingNew=[m];      // m = @0
+  let extraUpserts=[];
   if(r.serviceType==='family'){
     m.isFamily=true;m.grade='تخرج';m.maritalStatus=r.maritalStatus||'متزوج';
-    m.job=r.job||'';m.marriageYears=r.marriageYears!==''&&r.marriageYears!=null?parseInt(r.marriageYears):null;
-    m.children=[];m.spouseCode='';m.spouseName=r.spouseName||'';
+    m.job=r.job||'';m.marriageYears=(r.marriageYears!==''&&r.marriageYears!=null)?parseInt(r.marriageYears):null;
+    m.children=Array.isArray(r.children)?r.children:[];
+    m.spouseCode='';m.spouseName=r.spouseName||'';
+    if(r.spouseName&&r.spouseName.trim()&&typeof isMarried==='function'&&isMarried(r.maritalStatus)){
+      let existing=(DB.members||[]).find(x=>x.isFamily&&x.serviceId===r.serviceId&&x.name.trim()===r.spouseName.trim()&&!x.spouseCode);
+      if(existing){
+        // الشريك موجود — نربطه بـ @0 (كود m بعد التعيين) ونزامن بيانات البيت
+        m.spouseCode=existing.code;m.spouseName=existing.name;
+        extraUpserts.push(Object.assign({},existing,{spouseCode:'@0',spouseName:m.name,
+          marriageYears:m.marriageYears,children:m.children,
+          maritalStatus:(existing.maritalStatus&&isMarried(existing.maritalStatus))?existing.maritalStatus:(r.maritalStatus==='متزوج'?'متزوجة':'متزوج')}));
+      }else{
+        // ننشئ الشريك تلقائيًا (@1) مربوطًا بـ @0
+        let sp={name:r.spouseName.trim(),phone:'',grade:'تخرج',father:'',addr:m.addr,notes:'',
+          serviceId:r.serviceId,groupId:sv.groupId,sectionId:'',categoryId:'',
+          isFamily:true,maritalStatus:(r.maritalStatus==='متزوج'?'متزوجة':'متزوج'),job:'',
+          marriageYears:m.marriageYears,children:m.children,spouseCode:'@0',spouseName:m.name,_autoCreated:true};
+        m.spouseCode='@1';
+        pendingNew.push(sp);
+      }
+    }
   }
-  // نشيل الطلب من القائمة ونعلّمه approved
   let updReq=Object.assign({},r,{status:'approved'});
   let ri=DB.pendingReg.findIndex(x=>x.id===id);if(ri>=0)DB.pendingReg[ri]=updReq;
   logActivity('تفعيل تسجيل: '+r.name+' → '+sv.name);
-  // الكود بيتعين race-safe جوه saveDB، وبنحفظ تحديث الطلب مع بعض
-  await saveDB({pendingNewMembers:[m],pendingRegPatch:{upsert:[updReq]}});
+  await saveDB({pendingNewMembers:pendingNew,membersPatch:extraUpserts.length?{upsert:extraUpserts}:undefined,pendingRegPatch:{upsert:[updReq]}});
   closeModal();
-  if(currentTab==='pendingReg'){let c=document.getElementById('pagesArea');if(c)renderPendingRegPage(document.getElementById('rptContent')||c);}
+  if(currentTab==='pendingReg'){let c=document.getElementById('pagesArea');if(c)renderPendingRegPage(c);}
   toast('✓ اتفعّل '+r.name+' مع '+sv.name,'ok',true);
   if(typeof renderCurrentPage==='function')renderCurrentPage();
 }
