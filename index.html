@@ -4906,9 +4906,61 @@ function showRegScreen(){
         <div id="regCodeErr" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;text-align:center"></div>
         <input type="password" id="regCodeInput" placeholder="كود الخدمة" onkeydown="if(event.key==='Enter')regCheckCode()" style="width:100%;padding:11px 14px;border:1.5px solid #d1d5db;border-radius:9px;font-size:14px;text-align:center;margin-bottom:10px;box-sizing:border-box">
         <button onclick="regCheckCode()" style="width:100%;padding:11px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:700;cursor:pointer">التالي</button>
+        <div style="text-align:center;margin-top:14px;padding-top:12px;border-top:1px solid #e5e7eb">
+          <span style="font-size:12px;color:#6b7280">سجّلت قبل كده؟</span>
+          <button onclick="showRegTrack()" style="background:none;border:none;color:#047857;font-size:12px;font-weight:700;cursor:pointer;text-decoration:underline">تابع حالة طلبك</button>
+        </div>
       </div>
       <div id="regStep2" style="display:none"></div>
     </div>`;
+}
+// ===== متابعة حالة الطلب بكود المتابعة R-XXXX =====
+function showRegTrack(){
+  document.getElementById('regStep1').style.display='none';
+  let step2=document.getElementById('regStep2');
+  step2.style.display='block';
+  step2.innerHTML=`
+    <div style="text-align:center;margin-bottom:12px">
+      <div style="font-weight:700;font-size:14px;color:#065f46">تابع حالة طلبك</div>
+      <div style="font-size:11px;color:#6b7280;margin-top:3px">اكتب كود المتابعة اللي وصلك بعد التسجيل</div>
+    </div>
+    <div id="regTrackErr" style="display:none;color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;text-align:center"></div>
+    <input id="regTrackInput" placeholder="R-XXXX" onkeydown="if(event.key==='Enter')regDoTrack()" style="width:100%;padding:11px 14px;border:1.5px solid #d1d5db;border-radius:9px;font-size:14px;text-align:center;letter-spacing:2px;margin-bottom:10px;box-sizing:border-box;text-transform:uppercase">
+    <button onclick="regDoTrack()" style="width:100%;padding:11px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:14px;font-weight:700;cursor:pointer">تحقّق</button>
+    <button onclick="regResetToStart()" style="width:100%;padding:9px;background:transparent;color:#6b7280;border:none;font-size:12px;cursor:pointer;margin-top:6px">رجوع</button>`;
+}
+function regDoTrack(){
+  let code=(document.getElementById('regTrackInput').value||'').trim().toUpperCase();
+  let err=document.getElementById('regTrackErr');
+  let req=(DB.pendingReg||[]).find(r=>r.trackCode&&r.trackCode.toUpperCase()===code);
+  if(!req){err.style.display='block';err.textContent='الكود ده غير موجود — لو سجّلت من فترة، تواصل مع مسئول الخدمة';return;}
+  err.style.display='none';
+  let step2=document.getElementById('regStep2');
+  let icon,color,msg;
+  if(req.status==='approved'){
+    icon='✅';color='#047857';
+    let sv=(DB.users||[]).find(u=>u.id===req.approvedServantId);
+    let svName=sv?sv.name:(req.approvedServantName||'خادمك');
+    msg='تم تفعيلك! خادمك المسئول: '+svName;
+  }else if(req.status==='rejected'){
+    icon='❌';color='#dc2626';
+    msg='لم يتم قبول طلبك، من فضلك تواصل مع مسئول الخدمة';
+  }else{
+    icon='⏳';color='#d97706';
+    msg='طلبك لسه تحت المراجعة، هيتم المراجعة قريبًا';
+  }
+  step2.innerHTML=`
+    <div style="text-align:center;padding:20px 10px">
+      <div style="font-size:46px">${icon}</div>
+      <div style="font-weight:800;font-size:15px;color:${color};margin:12px 0;line-height:1.6">${msg}</div>
+      <div style="font-size:11px;color:#9ca3af">${req.name} — ${req.serviceName}</div>
+      <button onclick="regResetToStart()" style="margin-top:16px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">رجوع</button>
+    </div>`;
+}
+function _genTrackCode(){
+  let chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // بدون حروف/أرقام ملتبسة
+  let s='';for(let i=0;i<4;i++)s+=chars[Math.floor(Math.random()*chars.length)];
+  return 'R-'+s;
 }
 async function regCheckCode(){
   let code=(document.getElementById('regCodeInput').value||'').trim();
@@ -5039,16 +5091,21 @@ async function regSubmit(){
     req.grade=(document.getElementById('rf_grade')||{}).value||'';
   }
   if(!DB.pendingReg)DB.pendingReg=[];
+  req.trackCode=_genTrackCode();
   DB.pendingReg.push(req);
   try{await saveDB({pendingRegPatch:{upsert:[req]}});}catch(e){}
-  // شاشة شكر
+  // شاشة شكر مع كود المتابعة
   let step2=document.getElementById('regStep2');
   step2.innerHTML=`
-    <div style="text-align:center;padding:20px 10px">
+    <div style="text-align:center;padding:18px 10px">
       <div style="font-size:46px">✅</div>
       <div style="font-weight:800;font-size:16px;color:#065f46;margin:10px 0">تم إرسال طلبك</div>
       <div style="font-size:13px;color:#6b7280;line-height:1.6">طلب تسجيلك وصل لمسئول الخدمة. هيراجعه ويفعّل حسابك قريبًا.</div>
-      <button onclick="regResetToStart()" style="margin-top:16px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">تسجيل شخص آخر</button>
+      <div style="background:#ecfdf5;border:1.5px dashed #047857;border-radius:10px;padding:12px;margin:14px 0">
+        <div style="font-size:11px;color:#065f46;margin-bottom:4px">كود المتابعة بتاعك — احتفظ بيه لمتابعة حالتك</div>
+        <div style="font-size:24px;font-weight:800;color:#047857;letter-spacing:3px">${req.trackCode}</div>
+      </div>
+      <button onclick="regResetToStart()" style="margin-top:4px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">تسجيل شخص آخر</button>
     </div>`;
 }
 
@@ -5154,7 +5211,7 @@ async function doApproveReg(id){
       }
     }
   }
-  let updReq=Object.assign({},r,{status:'approved'});
+  let updReq=Object.assign({},r,{status:'approved',approvedServantId:sv.id,approvedServantName:sv.name});
   let ri=DB.pendingReg.findIndex(x=>x.id===id);if(ri>=0)DB.pendingReg[ri]=updReq;
   logActivity('تفعيل تسجيل: '+r.name+' → '+sv.name);
   await saveDB({pendingNewMembers:pendingNew,membersPatch:extraUpserts.length?{upsert:extraUpserts}:undefined,pendingRegPatch:{upsert:[updReq]}});
