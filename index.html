@@ -3406,15 +3406,30 @@ function openReplaceWithExisting(id){
   let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
   let cands=(DB.users||[]).filter(x=>x.active!==false&&x.id!==id&&x.role!=='superadmin'&&x.role!=='viewer');
   let box=document.getElementById('memberModalBox');
-  box.classList.remove('wide');
+  box.classList.add('wide');
   box.innerHTML=`
     <div class="modal-title">👥 استبدال ${u.name} بشخص موجود</div>
-    <div class="status-bar info" style="font-size:11px">هتختار حد موجود بالفعل — هياخد دور ونطاق ${u.name} بحسابه هو (نفس اسمه وكلمة سره)، و${u.name} هينزل خادم عادي في نفس الخدمة. صفر حساب جديد.</div>
+    <div class="status-bar info" style="font-size:11px">الشخص الجديد هياخد دور ونطاق ${u.name} بحسابه هو (نفس اسمه وكلمة سره). و${u.name} هينزل خادم. صفر حساب جديد.</div>
     <div class="field"><label>الشخص الجديد (من الموجودين) *</label>
       <select id="rwe_user">
         <option value="">— اختر —</option>
         ${cands.map(c=>`<option value="${c.id}">${c.name} — ${getRoleLabelSafe(c.role)}${getServiceName(c.serviceId)?' / '+getServiceName(c.serviceId):''}</option>`).join('')}
       </select>
+    </div>
+    <div class="field"><label>${u.name} هينزل خادم فين؟ *</label>
+      <select id="rwe_dest" onchange="rweDestChange()">
+        <option value="_same">يفضل خادم في نفس الخدمة (${getServiceName(u.serviceId)||'—'})</option>
+        <option value="_other">ينزل خادم في خدمة تانية</option>
+      </select>
+    </div>
+    <div class="field" id="rwe_svc_wrap" style="display:none"><label>الخدمة الجديدة لـ${u.name}</label>
+      <select id="rwe_svc" onchange="rweSvcChange()">
+        <option value="">— اختر —</option>
+        ${(DB.services||[]).map(s=>`<option value="${s.id}">${s.name} (${s.type==='theatre'?'مسرح':'عادية'})</option>`).join('')}
+      </select>
+    </div>
+    <div class="field" id="rwe_year_wrap" style="display:none"><label>السنة (اختياري)</label>
+      <select id="rwe_year"><option value="">— بدون —</option>${GRADE_ORDER.filter(g=>g!=='تخرج').map(g=>`<option>${g}</option>`).join('')}</select>
     </div>
     <div id="rwe_err" style="color:var(--r);font-size:11px;margin-bottom:6px"></div>
     <div class="modal-btns">
@@ -3423,17 +3438,41 @@ function openReplaceWithExisting(id){
     </div>`;
   document.getElementById('memberModal').classList.add('on');
 }
+function rweDestChange(){
+  let v=getVal('rwe_dest');
+  let w=document.getElementById('rwe_svc_wrap');
+  if(w)w.style.display=(v==='_other')?'':'none';
+  let yw=document.getElementById('rwe_year_wrap');
+  if(yw)yw.style.display='none';
+}
+function rweSvcChange(){
+  let svc=(DB.services||[]).find(s=>s.id===getVal('rwe_svc'));
+  let yw=document.getElementById('rwe_year_wrap');
+  if(yw)yw.style.display=(svc&&svc.type!=='theatre')?'':'none';
+}
 async function confirmReplaceWithExisting(id){
   let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
   let err=document.getElementById('rwe_err');
   let newId=getVal('rwe_user');
   let nu=(DB.users||[]).find(x=>x.id===newId);
   if(!nu){err.textContent='اختر الشخص الجديد';return;}
+  // الشخص الجديد يورث دور ونطاق المسئول القديم
   let updNew=Object.assign({},nu,{role:u.role,serviceId:u.serviceId,year:u.year||null,sectionId:u.sectionId||null,categoryId:u.categoryId||null});
-  let updOld=Object.assign({},u,{role:'servant',year:u.year||null,sectionId:null,categoryId:null,groupId:'g_'+uid()});
+  // المسئول القديم ينزل خادم — نفس الخدمة أو خدمة تانية
+  let dest=getVal('rwe_dest');
+  let updOld;
+  if(dest==='_other'){
+    let destSvc=(DB.services||[]).find(s=>s.id===getVal('rwe_svc'));
+    if(!destSvc){err.textContent='اختر الخدمة الجديدة';return;}
+    let isTh=destSvc.type==='theatre';
+    updOld=Object.assign({},u,{role:isTh?'theatre_servant':'servant',serviceId:destSvc.id,
+      year:isTh?null:(getVal('rwe_year')||null),sectionId:null,categoryId:null,groupId:'g_'+uid()});
+  }else{
+    updOld=Object.assign({},u,{role:'servant',year:u.year||null,sectionId:null,categoryId:null,groupId:'g_'+uid()});
+  }
   let i1=DB.users.findIndex(x=>x.id===newId);if(i1>=0)DB.users[i1]=updNew;
   let i2=DB.users.findIndex(x=>x.id===id);if(i2>=0)DB.users[i2]=updOld;
-  logActivity('استبدال '+u.name+' بـ'+nu.name+' (نفس حسابه) — '+u.name+' نزل خادم');
+  logActivity('استبدال '+u.name+' بـ'+nu.name+' — '+u.name+' نزل خادم'+(dest==='_other'?' في '+getServiceName(updOld.serviceId):''));
   await saveDB({usersPatch:{upsert:[updNew,updOld]}});
   closeModal();renderUsersPage();
   toast('✓ '+nu.name+' بقى '+getRoleLabelSafe(u.role)+' و'+u.name+' نزل خادم','ok',true);
