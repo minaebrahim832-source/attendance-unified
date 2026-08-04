@@ -3304,6 +3304,11 @@ function trUpdateFields(){
   let isTh=svc&&svc.type==='theatre';
   document.getElementById('tr_theatre_wrap').style.display=isTh?'':'none';
   document.getElementById('tr_year_wrap').style.display=svc&&!isTh?'':'none';
+  let ysel=document.getElementById('tr_year');
+  if(svc&&!isTh&&ysel){
+    let grades=(typeof gradesForService==='function')?gradesForService(svc.id):GRADE_ORDER.filter(g=>g!=='تخرج');
+    ysel.innerHTML='<option value="">— بدون —</option>'+grades.map(g=>`<option>${g}</option>`).join('');
+  }
   if(isTh){
     document.getElementById('tr_section').innerHTML='<option value="">— بدون —</option>'+(svc.sections||[]).map(x=>`<option>${x}</option>`).join('');
     document.getElementById('tr_category').innerHTML='<option value="">— بدون —</option>'+(svc.categories||[]).map(x=>`<option>${x}</option>`).join('');
@@ -3366,7 +3371,7 @@ function openChangeRole(id){
       </select>
     </div>
     <div class="field" id="cr_year_wrap" style="display:${(!isTh)?'':'none'}"><label>السنة (لمسئول السنة أو الخادم بسنة)</label>
-      <select id="cr_year"><option value="">— بدون —</option>${GRADE_ORDER.filter(g=>g!=='تخرج').map(g=>`<option${g===u.year?' selected':''}>${g}</option>`).join('')}</select>
+      <select id="cr_year"><option value="">— بدون —</option>${((typeof gradesForService==='function')?gradesForService(u.serviceId):GRADE_ORDER.filter(g=>g!=='تخرج')).map(g=>`<option${g===u.year?' selected':''}>${g}</option>`).join('')}</select>
     </div>
     ${isTh?`<div class="form-grid">
       <div class="field"><label>القسم</label><select id="cr_section"><option value="">— بدون —</option>${(svc.sections||[]).map(x=>`<option${x===u.sectionId?' selected':''}>${x}</option>`).join('')}</select></div>
@@ -3448,6 +3453,12 @@ function rweDestChange(){
 function rweSvcChange(){
   let svc=(DB.services||[]).find(s=>s.id===getVal('rwe_svc'));
   let yw=document.getElementById('rwe_year_wrap');
+  let ysel=document.getElementById('rwe_year');
+  if(svc&&svc.type!=='theatre'&&ysel){
+    // سنين الخدمة المختارة بس (مش كل السنين)
+    let grades=(typeof gradesForService==='function')?gradesForService(svc.id):GRADE_ORDER;
+    ysel.innerHTML='<option value="">— بدون —</option>'+grades.map(g=>`<option>${g}</option>`).join('');
+  }
   if(yw)yw.style.display=(svc&&svc.type!=='theatre')?'':'none';
 }
 async function confirmReplaceWithExisting(id){
