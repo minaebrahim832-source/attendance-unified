@@ -3131,8 +3131,10 @@ function renderUsersPage(){
             <button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="editUser('${u.id}')" title="تعديل">✎</button>
             ${canTools&&u.role!=='superadmin'?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openTempPw('${u.id}')" title="كلمة سر مؤقتة">🔑</button>`:''}
             ${isSuperAdmin()&&isServantRole?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openTransferServant('${u.id}')" title="نقل لخدمة/دور آخر">🔄</button>`:''}
+            ${isSuperAdmin()&&u.role!=='superadmin'?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openChangeRole('${u.id}')" title="تغيير الدور (نفس الحساب)">🎚</button>`:''}
             ${isSuperAdmin()&&isServantRole?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openHandover('${u.id}')" title="تسليم مجموعته">📦</button>`:''}
-            ${isSuperAdmin()&&!isServantRole&&u.role!=='superadmin'?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openReplaceAdmin('${u.id}')" title="استبدال المسئول">♻️</button>`:''}
+            ${isSuperAdmin()&&!isServantRole&&u.role!=='superadmin'?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openReplaceWithExisting('${u.id}')" title="استبدال بشخص موجود">👥</button>`:''}
+            ${isSuperAdmin()&&!isServantRole&&u.role!=='superadmin'?`<button class="btn bw" style="font-size:10px;padding:3px 7px" onclick="openReplaceAdmin('${u.id}')" title="استبدال بشخص جديد">♻️</button>`:''}
             ${isSuperAdmin()&&u.role!=='superadmin'?`<button class="btn bgr" style="font-size:10px;padding:3px 7px" onclick="deactivateUser('${u.id}')" title="تعطيل">⏸</button>`:''}
           </div></td>
         </tr>`;}).join('')}</tbody>
@@ -3338,6 +3340,105 @@ async function confirmTransfer(id){
 }
 
 // ===== ♻️ استبدال مسئول =====
+// ===== 🎚 تغيير الدور (نفس الحساب) + الاستبدال بشخص موجود =====
+const ROLE_OPTS=[
+  {v:'servant',t:'خادم'},
+  {v:'year_admin',t:'مسئول سنة'},
+  {v:'service_admin',t:'مسئول خدمة'},
+  {v:'section_admin',t:'مسئول قسم (مسرح)'},
+  {v:'category_admin',t:'مسئول فئة (مسرح)'},
+  {v:'theatre_servant',t:'خادم مسرح'}
+];
+function getRoleLabelSafe(r){let o=ROLE_OPTS.find(x=>x.v===r);return o?o.t:(typeof getRoleLabel==='function'?getRoleLabel(r):r);}
+function openChangeRole(id){
+  let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
+  let svc=(DB.services||[]).find(s=>s.id===u.serviceId);
+  let isTh=svc&&svc.type==='theatre';
+  let grpMembers=(typeof membersOfGroup==='function')?membersOfGroup(u.groupId):[];
+  let box=document.getElementById('memberModalBox');
+  box.classList.add('wide');
+  box.innerHTML=`
+    <div class="modal-title">🎚 تغيير دور: ${u.name}</div>
+    <div class="status-bar info" style="font-size:11px">نفس الحساب (الاسم وكلمة السر) — بيتغير دوره ونطاقه بس. صفر حساب جديد، صفر تكرار.</div>
+    <div class="field"><label>الدور الجديد *</label>
+      <select id="cr_role" onchange="crUpdateFields()">
+        ${ROLE_OPTS.filter(o=>isTh?['section_admin','category_admin','theatre_servant','service_admin'].includes(o.v):['servant','year_admin','service_admin'].includes(o.v)).map(o=>`<option value="${o.v}"${o.v===u.role?' selected':''}>${o.t}</option>`).join('')}
+      </select>
+    </div>
+    <div class="field" id="cr_year_wrap" style="display:${(!isTh)?'':'none'}"><label>السنة (لمسئول السنة أو الخادم بسنة)</label>
+      <select id="cr_year"><option value="">— بدون —</option>${GRADE_ORDER.filter(g=>g!=='تخرج').map(g=>`<option${g===u.year?' selected':''}>${g}</option>`).join('')}</select>
+    </div>
+    ${isTh?`<div class="form-grid">
+      <div class="field"><label>القسم</label><select id="cr_section"><option value="">— بدون —</option>${(svc.sections||[]).map(x=>`<option${x===u.sectionId?' selected':''}>${x}</option>`).join('')}</select></div>
+      <div class="field"><label>الفئة</label><select id="cr_category"><option value="">— بدون —</option>${(svc.categories||[]).map(x=>`<option${x===u.categoryId?' selected':''}>${x}</option>`).join('')}</select></div>
+    </div>`:''}
+    ${grpMembers.length?`<div class="status-bar warn" style="font-size:11px">⚠ عنده ${grpMembers.length} عضو في مجموعته. لو نزّلته من مسئول لخادم هيفضلوا معاه. لو محتاج توزّعهم، استخدم «تسليم مجموعته» 📦.</div>`:''}
+    <div id="cr_err" style="color:var(--r);font-size:11px;margin-bottom:6px"></div>
+    <div class="modal-btns">
+      <button class="btn bp" onclick="confirmChangeRole('${id}')">✓ غيّر الدور</button>
+      <button class="btn bw" onclick="closeModal()">إلغاء</button>
+    </div>`;
+  document.getElementById('memberModal').classList.add('on');
+}
+function crUpdateFields(){
+  let role=getVal('cr_role');
+  let yw=document.getElementById('cr_year_wrap');
+  if(yw)yw.style.display=(role==='year_admin'||role==='servant')?'':'none';
+}
+async function confirmChangeRole(id){
+  let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
+  let newRole=getVal('cr_role');
+  let upd=Object.assign({},u);
+  upd.role=newRole;
+  if(newRole==='year_admin'||newRole==='servant'){upd.year=getVal('cr_year')||null;}
+  else if(newRole==='service_admin'){upd.year=null;}
+  if(document.getElementById('cr_section')){upd.sectionId=getVal('cr_section')||null;}
+  if(document.getElementById('cr_category')){upd.categoryId=getVal('cr_category')||null;}
+  if((newRole==='servant'||newRole==='theatre_servant')&&!upd.groupId){upd.groupId='g_'+uid();}
+  let i=DB.users.findIndex(x=>x.id===id);if(i>=0)DB.users[i]=upd;
+  logActivity('تغيير دور: '+u.name+' → '+getRoleLabelSafe(newRole));
+  await saveDB({usersPatch:{upsert:[upd]}});
+  closeModal();renderUsersPage();
+  toast('✓ '+u.name+' بقى '+getRoleLabelSafe(newRole),'ok',true);
+}
+// استبدال مسئول بشخص موجود أصلًا (بدل حساب جديد)
+function openReplaceWithExisting(id){
+  let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
+  let cands=(DB.users||[]).filter(x=>x.active!==false&&x.id!==id&&x.role!=='superadmin'&&x.role!=='viewer');
+  let box=document.getElementById('memberModalBox');
+  box.classList.remove('wide');
+  box.innerHTML=`
+    <div class="modal-title">👥 استبدال ${u.name} بشخص موجود</div>
+    <div class="status-bar info" style="font-size:11px">هتختار حد موجود بالفعل — هياخد دور ونطاق ${u.name} بحسابه هو (نفس اسمه وكلمة سره)، و${u.name} هينزل خادم عادي في نفس الخدمة. صفر حساب جديد.</div>
+    <div class="field"><label>الشخص الجديد (من الموجودين) *</label>
+      <select id="rwe_user">
+        <option value="">— اختر —</option>
+        ${cands.map(c=>`<option value="${c.id}">${c.name} — ${getRoleLabelSafe(c.role)}${getServiceName(c.serviceId)?' / '+getServiceName(c.serviceId):''}</option>`).join('')}
+      </select>
+    </div>
+    <div id="rwe_err" style="color:var(--r);font-size:11px;margin-bottom:6px"></div>
+    <div class="modal-btns">
+      <button class="btn bp" onclick="confirmReplaceWithExisting('${id}')">✓ استبدال</button>
+      <button class="btn bw" onclick="closeModal()">إلغاء</button>
+    </div>`;
+  document.getElementById('memberModal').classList.add('on');
+}
+async function confirmReplaceWithExisting(id){
+  let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
+  let err=document.getElementById('rwe_err');
+  let newId=getVal('rwe_user');
+  let nu=(DB.users||[]).find(x=>x.id===newId);
+  if(!nu){err.textContent='اختر الشخص الجديد';return;}
+  let updNew=Object.assign({},nu,{role:u.role,serviceId:u.serviceId,year:u.year||null,sectionId:u.sectionId||null,categoryId:u.categoryId||null});
+  let updOld=Object.assign({},u,{role:'servant',year:u.year||null,sectionId:null,categoryId:null,groupId:'g_'+uid()});
+  let i1=DB.users.findIndex(x=>x.id===newId);if(i1>=0)DB.users[i1]=updNew;
+  let i2=DB.users.findIndex(x=>x.id===id);if(i2>=0)DB.users[i2]=updOld;
+  logActivity('استبدال '+u.name+' بـ'+nu.name+' (نفس حسابه) — '+u.name+' نزل خادم');
+  await saveDB({usersPatch:{upsert:[updNew,updOld]}});
+  closeModal();renderUsersPage();
+  toast('✓ '+nu.name+' بقى '+getRoleLabelSafe(u.role)+' و'+u.name+' نزل خادم','ok',true);
+}
+
 function openReplaceAdmin(id){
   let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
   let scope=[getServiceName(u.serviceId),u.year,u.sectionId,u.categoryId].filter(Boolean).join(' · ');
