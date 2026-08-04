@@ -3430,7 +3430,13 @@ function openReplaceWithExisting(id){
     <div class="field" id="rwe_svc_wrap" style="display:none"><label>الخدمة الجديدة لـ${u.name}</label>
       <select id="rwe_svc" onchange="rweSvcChange()">
         <option value="">— اختر —</option>
-        ${(DB.services||[]).map(s=>`<option value="${s.id}">${s.name} (${s.type==='theatre'?'مسرح':'عادية'})</option>`).join('')}
+        ${(DB.services||[]).filter(s=>s.id!==u.serviceId).map(s=>`<option value="${s.id}">${s.name} (${s.type==='theatre'?'مسرح':'عادية'})</option>`).join('')}
+      </select>
+    </div>
+    <div class="field" id="rwe_role_wrap" style="display:none"><label>دوره في الخدمة الجديدة</label>
+      <select id="rwe_newrole" onchange="rweSvcChange()">
+        <option value="servant">خادم عادي</option>
+        <option value="service_admin">مسئول الخدمة</option>
       </select>
     </div>
     <div class="field" id="rwe_year_wrap" style="display:none"><label>السنة (اختياري)</label>
@@ -3447,6 +3453,8 @@ function rweDestChange(){
   let v=getVal('rwe_dest');
   let w=document.getElementById('rwe_svc_wrap');
   if(w)w.style.display=(v==='_other')?'':'none';
+  let rw=document.getElementById('rwe_role_wrap');
+  if(rw)rw.style.display=(v==='_other')?'':'none';
   let yw=document.getElementById('rwe_year_wrap');
   if(yw)yw.style.display='none';
 }
@@ -3454,12 +3462,13 @@ function rweSvcChange(){
   let svc=(DB.services||[]).find(s=>s.id===getVal('rwe_svc'));
   let yw=document.getElementById('rwe_year_wrap');
   let ysel=document.getElementById('rwe_year');
+  let role=getVal('rwe_newrole');
   if(svc&&svc.type!=='theatre'&&ysel){
-    // سنين الخدمة المختارة بس (مش كل السنين)
     let grades=(typeof gradesForService==='function')?gradesForService(svc.id):GRADE_ORDER;
     ysel.innerHTML='<option value="">— بدون —</option>'+grades.map(g=>`<option>${g}</option>`).join('');
   }
-  if(yw)yw.style.display=(svc&&svc.type!=='theatre')?'':'none';
+  // السنة تظهر للخدمة العادية لو الدور خادم (مسئول الخدمة مش محتاج سنة)
+  if(yw)yw.style.display=(svc&&svc.type!=='theatre'&&role!=='service_admin')?'':'none';
 }
 async function confirmReplaceWithExisting(id){
   let u=(DB.users||[]).find(x=>x.id===id);if(!u)return;
@@ -3467,26 +3476,29 @@ async function confirmReplaceWithExisting(id){
   let newId=getVal('rwe_user');
   let nu=(DB.users||[]).find(x=>x.id===newId);
   if(!nu){err.textContent='اختر الشخص الجديد';return;}
-  // الشخص الجديد يورث دور ونطاق المسئول القديم
   let updNew=Object.assign({},nu,{role:u.role,serviceId:u.serviceId,year:u.year||null,sectionId:u.sectionId||null,categoryId:u.categoryId||null});
-  // المسئول القديم ينزل خادم — نفس الخدمة أو خدمة تانية
   let dest=getVal('rwe_dest');
   let updOld;
   if(dest==='_other'){
     let destSvc=(DB.services||[]).find(s=>s.id===getVal('rwe_svc'));
     if(!destSvc){err.textContent='اختر الخدمة الجديدة';return;}
     let isTh=destSvc.type==='theatre';
-    updOld=Object.assign({},u,{role:isTh?'theatre_servant':'servant',serviceId:destSvc.id,
-      year:isTh?null:(getVal('rwe_year')||null),sectionId:null,categoryId:null,groupId:'g_'+uid()});
+    let newRole=getVal('rwe_newrole')||'servant';
+    if(newRole==='service_admin'){
+      updOld=Object.assign({},u,{role:'service_admin',serviceId:destSvc.id,year:null,sectionId:null,categoryId:null,groupId:u.groupId||('g_'+uid())});
+    }else{
+      updOld=Object.assign({},u,{role:isTh?'theatre_servant':'servant',serviceId:destSvc.id,
+        year:isTh?null:(getVal('rwe_year')||null),sectionId:null,categoryId:null,groupId:'g_'+uid()});
+    }
   }else{
     updOld=Object.assign({},u,{role:'servant',year:u.year||null,sectionId:null,categoryId:null,groupId:'g_'+uid()});
   }
   let i1=DB.users.findIndex(x=>x.id===newId);if(i1>=0)DB.users[i1]=updNew;
   let i2=DB.users.findIndex(x=>x.id===id);if(i2>=0)DB.users[i2]=updOld;
-  logActivity('استبدال '+u.name+' بـ'+nu.name+' — '+u.name+' نزل خادم'+(dest==='_other'?' في '+getServiceName(updOld.serviceId):''));
+  logActivity('استبدال '+u.name+' بـ'+nu.name+' — '+u.name+' بقى '+getRoleLabelSafe(updOld.role)+(dest==='_other'?' في '+getServiceName(updOld.serviceId):''));
   await saveDB({usersPatch:{upsert:[updNew,updOld]}});
   closeModal();renderUsersPage();
-  toast('✓ '+nu.name+' بقى '+getRoleLabelSafe(u.role)+' و'+u.name+' نزل خادم','ok',true);
+  toast('✓ '+nu.name+' بقى '+getRoleLabelSafe(u.role)+' و'+u.name+' '+getRoleLabelSafe(updOld.role),'ok',true);
 }
 
 function openReplaceAdmin(id){
