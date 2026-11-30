@@ -455,6 +455,7 @@ function stopRealtime(){
 
 // ===== ACTIVITY LOG =====
 function logActivity(msg){
+  if(currentUser&&currentUser.role==='viewer')return; // المراقب مخفي: مفيش نشاط باسمه
   if(!DB.activityLog)DB.activityLog=[];
   DB.activityLog.unshift({ts:Date.now(),user:currentUser?currentUser.name:'',msg});
   if(DB.activityLog.length>500)DB.activityLog=DB.activityLog.slice(0,500);
@@ -1012,8 +1013,8 @@ function doAtt(){
     document.getElementById('attInput').value='';return;
   }
   let t=nowT();
-  DB.todayAtt[m.code]={time:t,byName:currentUser.name};
-  _localAtt[m.code]={time:t,byName:currentUser.name};
+  DB.todayAtt[m.code]={time:t,byName:_actorName()};
+  _localAtt[m.code]={time:t,byName:_actorName()};
   lsave();
   let attList=document.getElementById('attList');
   if(attList)attList.innerHTML=renderAttList(getMyMembers());
@@ -1915,7 +1916,7 @@ async function fixRecord(){
     if(r){
       r.status=newStatus;
       r.time=newStatus==='حاضر'?nowT():'—';
-      r.fixedBy=currentUser?currentUser.name:'';
+      r.fixedBy=_actorName();
     }
     logActivity('تصحيح سجل: '+(member?member.name:code)+' — '+date+' — حالة جديدة: '+newStatus);
     await saveDB({recordsPatch:{upsert:[r]}});
@@ -2811,7 +2812,7 @@ async function saveFollowUp(code){
   let m=(DB.members||[]).find(x=>x.code===code);if(!m)return;
   let ts=Date.now();
   let typ=getVal('fu_typ'),note=getVal('fu_note').trim();
-  let f={id:uid(),code,ts,by:currentUser.name,typ,note};
+  let f={id:uid(),code,ts,by:_actorName(),typ,note};
   if(!DB.followUps)DB.followUps=[];
   DB.followUps.push(f);
   let toSave=[f];
@@ -2821,7 +2822,7 @@ async function saveFollowUp(code){
   if(houseChk&&houseChk.checked&&m.isFamily&&m.spouseCode){
     let spouse=(DB.members||[]).find(x=>x.code===m.spouseCode);
     if(spouse){
-      let f2={id:uid(),code:spouse.code,ts,by:currentUser.name,typ,note,houseWith:m.code};
+      let f2={id:uid(),code:spouse.code,ts,by:_actorName(),typ,note,houseWith:m.code};
       f.houseWith=spouse.code;
       DB.followUps.push(f2);
       toSave.push(f2);
@@ -5377,6 +5378,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
    - رابط شخصي #qr=... بيعرض الـ QR (بديل لإرسال الصورة)
    ============================================================ */
 
+// اسم المنفّذ للتسجيل: المراقب مخفي فمفيش اسم له يتخزن
+function _actorName(){return(currentUser&&currentUser.role!=='viewer')?currentUser.name:'';}
+
 const _QR_ALPHA='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function _genQrToken(){
   let a=new Uint8Array(8);crypto.getRandomValues(a);
@@ -5529,8 +5533,7 @@ let _qrState={limit:40};
 function _qrAllowed(){
   if(!currentUser)return false;
   let r=currentUser.role;
-  if(r==='viewer')return false;
-  return r==='superadmin'||r==='service_admin'||r==='section_admin'||r==='category_admin'||r==='year_admin'||r==='servant'||r==='theatre_servant';
+  return r==='superadmin'||r==='viewer'||r==='service_admin'||r==='section_admin'||r==='category_admin'||r==='year_admin'||r==='servant'||r==='theatre_servant';
 }
 function _qrCodeNum(m){let n=parseInt(String(m.code||'').replace(/\D/g,''));return isNaN(n)?0:n;}
 function _qrRow(m,showSv){
@@ -5553,7 +5556,7 @@ function _qrRow(m,showSv){
 }
 function renderQrCodesPage(area){
   let scoped=getMembersPageList();
-  let isSA=currentUser.role==='superadmin';
+  let isSA=isSuperAdmin(); // المسئول العام والمراقب بنفس الصلاحيات
   let missingAll=(DB.members||[]).filter(function(m){return m.active!==false&&!m.qrToken;}).length;
   let missingMine=scoped.filter(function(m){return !m.qrToken;}).length;
   let svcOpts='';
@@ -5617,13 +5620,13 @@ function qrOpen(code){
 }
 // تجهيز توكن QR للأعضاء الحاليين (مرة واحدة) — المسئول العام فقط
 async function qrBackfill(){
-  if(!currentUser||currentUser.role!=='superadmin')return;
+  if(!currentUser||!isSuperAdmin())return;
   let miss=(DB.members||[]).filter(function(m){return m.active!==false&&!m.qrToken;});
   if(!miss.length)return;
   if(!window.confirm('هيتجهّز QR لـ '+miss.length+' عضو. نكمل؟'))return;
   let upd=miss.map(function(m){return Object.assign({},m,{qrToken:_genQrToken()});});
   upd.forEach(function(u){let i=DB.members.findIndex(function(x){return x.code===u.code;});if(i>=0)DB.members[i]=u;});
-  logActivity('تجهيز QR لـ '+upd.length+' عضو');
+  if(currentUser.role!=='viewer')logActivity('تجهيز QR لـ '+upd.length+' عضو'); // المراقب مخفي: مفيش سجل باسمه
   await saveDB({membersPatch:{upsert:upd}});
   toast('✓ اتجهّز QR لـ '+upd.length+' عضو','ok',true);
   renderCurrentPage();
