@@ -267,8 +267,11 @@ async function checkGate(){
     if(window.__authResolve){let f=window.__authResolve;window.__authResolve=null;f();}
   }catch(e){
     if(err){
-      let wrong=e&&(e.status===400||e.status===401||/invalid/i.test(e.message||''));
-      err.textContent=wrong?'✕ الكود غلط':'مشكلة في الاتصال — اتأكد من النت وجرّب تاني';
+      let em=(e&&e.message)||'';
+      if(/invalid login credentials/i.test(em))err.textContent='✕ الكود غلط — أو حساب الدخول مش متعمل في مشروع Supabase المتوصل بيه الملف';
+      else if(e&&e.status)err.textContent='✕ Supabase رفض الدخول: '+em;
+      else err.textContent='مشكلة في الاتصال — اتأكد من النت وجرّب تاني ['+((e&&(e.name||'خطأ'))||'خطأ')+': '+(em||'بدون تفاصيل')+']';
+      try{console.error('gate sign-in failed',e);}catch(x){}
       err.style.display='block';
     }
     inp.value='';
