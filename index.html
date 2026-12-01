@@ -249,29 +249,47 @@ async function sbSave(data){
 const VIEWER_SALT='vsalt_v3::';
 const VIEWER_PW_HASH='6f382409d96df92844f57379ad0addc018fdf686b4ab2e8730337b947849e374';
 // ===== بوابة الدخول العامة (طبقة أولى قبل شاشة الدخول) =====
-// الكود مخزّن كهاش فقط (زي كلمة سر المراقب) — لتغييره: احسب هاش الكود الجديد بنفس الملح وضعه في GATE_HASH
-const GATE_SALT='gate_v3::';
-const GATE_HASH='62d15c21ec8009b64db8fc9b543852559ceb1cba94cefa5c519cd6fa011e6a35';
-async function _gateHash(pw){
-  let buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(GATE_SALT+pw));
-  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
-}
+// الكود دلوقتي هو كلمة سر حساب في Supabase (Authentication ← Users) — مش مخزّن في الملف خالص.
+// لو الكود غلط Supabase نفسه بيرفض، ومفيش داتا بتتحمّل.
+const GATE_EMAIL='gate@church-attendance.app';
 async function checkGate(){
-  let pw=(document.getElementById('gateInput').value||'').trim();
+  let inp=document.getElementById('gateInput');
+  let pw=(inp.value||'').trim();
   let err=document.getElementById('gateErr');
-  if(await _gateHash(pw)===GATE_HASH){
+  if(!pw)return;
+  try{
+    let r=await _sb.auth.signInWithPassword({email:GATE_EMAIL,password:pw});
+    if(r.error||!r.data||!r.data.session)throw (r.error||new Error('no session'));
     try{sessionStorage.setItem('gate_ok','1');}catch(e){}
     let g=document.getElementById('gateScreen');
     if(g)g.style.display='none';
     if(err)err.style.display='none';
-  }else{
-    if(err)err.style.display='block';
-    document.getElementById('gateInput').value='';
+    if(window.__authResolve){let f=window.__authResolve;window.__authResolve=null;f();}
+  }catch(e){
+    if(err){
+      let wrong=e&&(e.status===400||e.status===401||/invalid/i.test(e.message||''));
+      err.textContent=wrong?'✕ الكود غلط':'مشكلة في الاتصال — اتأكد من النت وجرّب تاني';
+      err.style.display='block';
+    }
+    inp.value='';
   }
 }
 function gatePassed(){try{return sessionStorage.getItem('gate_ok')==='1';}catch(e){return false;}}
 // لو البوابة اتعدّت قبل كده في نفس الجلسة، نخفيها فوراً
 (function(){try{if(gatePassed()){let g=document.getElementById('gateScreen');if(g)g.style.display='none';}}catch(e){}})();
+// نتأكد إن فيه جلسة دخول صالحة قبل ما نحمّل أي داتا
+async function _ensureAuth(){
+  try{
+    if(gatePassed()){
+      let s=await _sb.auth.getSession();
+      if(s&&s.data&&s.data.session)return;
+      if(!navigator.onLine)return; // أوفلاين: نكمل على النسخة المحفوظة في الجهاز
+    }
+  }catch(e){ if(gatePassed()&&!navigator.onLine)return; }
+  let g=document.getElementById('gateScreen');if(g)g.style.display='flex';
+  if(typeof hideLoading==='function')hideLoading();
+  await new Promise(function(res){window.__authResolve=res;});
+}
 async function isViewerPw(pw){
   try{
     let enc=new TextEncoder().encode(VIEWER_SALT+pw);
@@ -2176,7 +2194,14 @@ window.addEventListener('load',async()=>{
   updateOfflineBanner();
   try{
     document.getElementById('loadingMsg').textContent='جاري التحميل...';
-    await loadDB();
+    if((typeof isQrMode==='function'&&isQrMode())||(typeof isRegMode==='function'&&isRegMode())){
+      // صفحات عامة (تسجيل / متابعة طلب / QR شخصي): مش بتحمّل الداتا — بتكلّم دوال محدودة في Supabase
+      window.__PUBLIC_ONLY=true;
+      DB=fixDB(JSON.parse(JSON.stringify(DEF)));
+    }else{
+      await _ensureAuth();
+      await loadDB();
+    }
   }catch(e){
     DB=fixDB(lload()||JSON.parse(JSON.stringify(DEF)));
   }finally{
@@ -2331,7 +2356,9 @@ function _clearPending(){_pending={};}
 async function sbFetchFull(){
   let{data,error}=await _sb.from('attendance_db').select('data,updated_at').eq('id',SB_ROW_ID).maybeSingle();
   if(error)throw error;
-  if(data){_lastUpdatedAt=data.updated_at;return data.data;}
+  if(data){_lastUpdatedAt=data.updated_at;window.__dbSeen=true;return data.data;}
+  // الصف كان ظاهر وفجأة اختفى = جلسة الدخول انتهت (مش داتا فاضية): نمنع الكتابة فوق الداتا الحقيقية
+  if(window.__dbSeen)throw new Error('row not visible (session expired?)');
   _lastUpdatedAt=null;return null;
 }
 async function sbFetch(){return sbFetchFull();}
@@ -5111,14 +5138,13 @@ async function regSubmit(){
   }
   if(!DB.pendingReg)DB.pendingReg=[];
   try{
-    let _rm=await sbFetchFull();
-    if(_rm&&Array.isArray(_rm.pendingReg)){
-      _rm.pendingReg.forEach(x=>{if(!DB.pendingReg.find(y=>y.id===x.id))DB.pendingReg.push(x);});
-    }
-  }catch(e){}
-  req.trackCode=_genTrackCode();
-  DB.pendingReg.push(req);
-  try{await saveDB({pendingRegPatch:{upsert:[req]}});}catch(e){}
+    let _r=await _sb.rpc('pub_reg_submit',{h:window._regLastHash||'',p:req});
+    if(_r.error||!_r.data||!_r.data.trackCode)throw (_r.error||new Error('no code'));
+    req.trackCode=_r.data.trackCode;
+  }catch(e){
+    err.style.display='block';err.textContent='حصلت مشكلة في الإرسال — اتأكد من النت وجرّب تاني';
+    return;
+  }
   // شاشة شكر مع كود المتابعة
   let step2=document.getElementById('regStep2');
   step2.innerHTML=`
@@ -5479,40 +5505,94 @@ function qrWhatsAppLink(code){
   window.open('https://wa.me/'+n+'?text='+encodeURIComponent(msg),'_blank');
 }
 
-/* ---------- ظهور الـ QR في صفحة متابعة الطلب بعد الموافقة ---------- */
-function _memberForReq(req){
-  let ms=DB.members||[];
-  if(req.memberCode){
-    let m=ms.find(function(x){return x.code===req.memberCode;});
-    if(m)return m;
-  }
-  // طلبات اتوافق عليها قبل التحديث: نطابق بالاسم والخدمة (ولو التليفون متاح)
-  let c=ms.filter(function(x){
-    return x.serviceId===req.serviceId&&(x.name||'').trim()===(req.name||'').trim()&&(!req.phone||!x.phone||x.phone===req.phone);
-  });
-  return c.length===1?c[0]:null;
-}
-function _qrHtmlForReq(req){
-  if(!req||req.status!=='approved')return'';
-  let m=_memberForReq(req);
-  if(!m)return'';
-  if(!m.qrToken){
-    return '<div style="margin-top:14px;font-size:13px;color:#065f46;font-weight:700">كودك: <span dir="ltr">'+_qe(m.code)+'</span></div>'
+/* ---------- الصفحات العامة (تسجيل / متابعة طلب / QR شخصي) ----------
+   دي مش بتحمّل الداتا ولا بتقرا الجدول: بتكلّم دوال محدودة في Supabase (1_functions.sql) */
+function _qrHtmlFromInfo(info){
+  if(!info||info.status!=='approved'||!info.memberCode)return'';
+  if(!info.qrToken){
+    return '<div style="margin-top:14px;font-size:13px;color:#065f46;font-weight:700">كودك: <span dir="ltr">'+_qe(info.memberCode)+'</span></div>'
       +'<div style="font-size:11px;color:#6b7280;margin-top:4px">الـ QR هيظهر هنا بمجرد ما المسئول يجهّزه.</div>';
   }
   return '<div style="margin-top:14px;border:1.5px dashed #047857;border-radius:12px;padding:14px;background:#f0fdf4">'
     +'<div style="font-size:12px;color:#065f46;font-weight:700;margin-bottom:8px">كود الحضور بتاعك</div>'
-    +'<div style="background:#fff;border-radius:8px;padding:8px;display:inline-block">'+qrSvg(qrPayload(m),210)+'</div>'
-    +'<div dir="ltr" style="font-size:22px;font-weight:800;color:#047857;letter-spacing:2px;margin-top:8px">'+_qe(m.code)+'</div>'
+    +'<div style="background:#fff;border-radius:8px;padding:8px;display:inline-block">'+qrSvg(info.memberCode+':'+info.qrToken,210)+'</div>'
+    +'<div dir="ltr" style="font-size:22px;font-weight:800;color:#047857;letter-spacing:2px;margin-top:8px">'+_qe(info.memberCode)+'</div>'
     +'<div style="font-size:11px;color:#6b7280;margin-top:6px;line-height:1.6">خد سكرين شوت للـ QR ده واعرضه للخادم وقت الحضور</div>'
     +'</div>';
 }
+if(typeof serviceByRegCode==='function'){
+  serviceByRegCode=async function(code){
+    let h=await _regHash((code||'').trim());
+    window._regLastHash=h;
+    let r=await _sb.rpc('pub_reg_service',{h:h});
+    if(r.error)throw r.error;
+    if(!r.data)return null;
+    DB.services=[r.data]; // gradesForService بتحتاج الخدمة في DB
+    return r.data;
+  };
+}
+if(typeof regCheckCode==='function'){
+  regCheckCode=async function(){
+    let code=(document.getElementById('regCodeInput').value||'').trim();
+    let err=document.getElementById('regCodeErr');
+    let svc=null,net=false;
+    try{svc=await serviceByRegCode(code);}catch(e){net=true;}
+    if(!svc){
+      err.style.display='block';
+      err.textContent=net?'مشكلة في الاتصال — اتأكد من النت وجرّب تاني':'✕ الكود غلط';
+      document.getElementById('regCodeInput').value='';
+      return;
+    }
+    err.style.display='none';
+    _regSvc=svc;
+    renderRegForm(svc);
+  };
+}
+if(typeof regDoTrack==='function'){
+  regDoTrack=async function(){
+    let code=(document.getElementById('regTrackInput').value||'').trim().toUpperCase();
+    let err=document.getElementById('regTrackErr');
+    let info=null;
+    try{
+      let r=await _sb.rpc('pub_reg_track',{code:code});
+      if(r.error)throw r.error;
+      info=r.data;
+    }catch(e){err.style.display='block';err.textContent='مشكلة في الاتصال — اتأكد من النت وجرّب تاني';return;}
+    if(!info){err.style.display='block';err.textContent='الكود ده غير موجود — لو سجّلت من فترة، تواصل مع مسئول الخدمة';return;}
+    err.style.display='none';
+    let icon,color,msg;
+    if(info.status==='approved'){
+      icon='✅';color='#047857';
+      msg='تم تفعيلك! خادمك المسئول: '+_qe(info.servantName||'خادمك');
+    }else if(info.status==='rejected'){
+      icon='❌';color='#dc2626';
+      msg='لم يتم قبول طلبك، من فضلك تواصل مع مسئول الخدمة';
+    }else{
+      icon='⏳';color='#d97706';
+      msg='طلبك لسه تحت المراجعة، هيتم المراجعة قريبًا';
+    }
+    document.getElementById('regStep2').innerHTML=
+      '<div style="text-align:center;padding:20px 10px">'
+      +'<div style="font-size:46px">'+icon+'</div>'
+      +'<div style="font-weight:800;font-size:15px;color:'+color+';margin:12px 0;line-height:1.6">'+msg+'</div>'
+      +'<div style="font-size:11px;color:#9ca3af">'+_qe(info.name)+' — '+_qe(info.serviceName)+'</div>'
+      +_qrHtmlFromInfo(info)
+      +'<button onclick="regResetToStart()" style="margin-top:16px;padding:10px 20px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">رجوع</button>'
+      +'</div>';
+  };
+}
+// الصفحات العامة ممنوع تكتب في الداتا أبداً (أمان إضافي)
+const _origSaveDB_pub=saveDB;
+saveDB=async function(){
+  if(window.__PUBLIC_ONLY)return true;
+  return _origSaveDB_pub.apply(this,arguments);
+};
 
 /* ---------- الرابط الشخصي #qr=... ---------- */
 function isQrMode(){
   try{return /^#qr=/.test(location.hash||'');}catch(e){return false;}
 }
-function showQrScreen(){
+async function showQrScreen(){
   let g=document.getElementById('gateScreen');if(g)g.style.display='none';
   let ls=document.getElementById('loginScreen');if(ls)ls.classList.add('hidden');
   let rs=document.getElementById('regScreen');if(rs)rs.style.display='none';
@@ -5524,19 +5604,26 @@ function showQrScreen(){
     document.body.appendChild(host);
   }
   host.style.display='flex';
+  let wrap=function(inner){return '<div style="background:#fff;border-radius:16px;padding:26px 22px;max-width:380px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)">'+inner+'</div>';};
+  host.innerHTML=wrap('<div style="font-size:13px;color:#6b7280">جاري التحميل...</div>');
   let v='';
   try{v=decodeURIComponent((location.hash||'').slice(4));}catch(e){}
   let parts=v.split(':'),code=parts[0]||'',tok=parts[1]||'';
-  let m=(DB&&DB.members||[]).find(function(x){return x.code===code&&x.qrToken&&x.qrToken===tok;});
-  host.innerHTML='<div style="background:#fff;border-radius:16px;padding:26px 22px;max-width:380px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)">'
-    +(m
-      ?'<div style="font-weight:800;font-size:17px;color:#111827;margin-bottom:2px">'+_qe(m.name)+'</div>'
-        +'<div style="font-size:12px;color:#6b7280;margin-bottom:14px">'+_qe(getServiceName(m.serviceId)||'')+'</div>'
-        +'<div style="border:1.5px dashed #1a56db;border-radius:12px;padding:12px;background:#f8faff">'+qrSvg(qrPayload(m),250)+'</div>'
-        +'<div dir="ltr" style="font-size:26px;font-weight:800;color:#1a56db;letter-spacing:2px;margin-top:10px">'+_qe(m.code)+'</div>'
-        +'<div style="font-size:12px;color:#6b7280;margin-top:8px;line-height:1.6">اعرض الـ QR ده للخادم وقت الحضور (ممكن تاخد سكرين شوت)</div>'
-      :'<div style="font-size:44px">⚠️</div><div style="font-weight:800;font-size:15px;color:#dc2626;margin-top:8px">الرابط ده غير صحيح أو اتغيّر</div><div style="font-size:12px;color:#6b7280;margin-top:6px">تواصل مع خادمك عشان يبعتلك الـ QR تاني</div>')
-    +'</div>';
+  let info=null,net=false;
+  try{
+    let r=await _sb.rpc('pub_qr_view',{code:code,tok:tok});
+    if(r.error)throw r.error;
+    info=r.data;
+  }catch(e){net=true;}
+  host.innerHTML=wrap(info
+    ?'<div style="font-weight:800;font-size:17px;color:#111827;margin-bottom:2px">'+_qe(info.name)+'</div>'
+      +'<div style="font-size:12px;color:#6b7280;margin-bottom:14px">'+_qe(info.serviceName||'')+'</div>'
+      +'<div style="border:1.5px dashed #1a56db;border-radius:12px;padding:12px;background:#f8faff">'+qrSvg(code+':'+tok,250)+'</div>'
+      +'<div dir="ltr" style="font-size:26px;font-weight:800;color:#1a56db;letter-spacing:2px;margin-top:10px">'+_qe(code)+'</div>'
+      +'<div style="font-size:12px;color:#6b7280;margin-top:8px;line-height:1.6">اعرض الـ QR ده للخادم وقت الحضور (ممكن تاخد سكرين شوت)</div>'
+    :(net
+      ?'<div style="font-size:44px">📡</div><div style="font-weight:800;font-size:15px;color:#d97706;margin-top:8px">مشكلة في الاتصال</div><div style="font-size:12px;color:#6b7280;margin-top:6px">اتأكد من النت وافتح اللينك تاني</div>'
+      :'<div style="font-size:44px">⚠️</div><div style="font-weight:800;font-size:15px;color:#dc2626;margin-top:8px">الرابط ده غير صحيح أو اتغيّر</div><div style="font-size:12px;color:#6b7280;margin-top:6px">تواصل مع خادمك عشان يبعتلك الـ QR تاني</div>'));
 }
 
 /* ---------- صفحة أكواد QR (للمسئولين والخدام) ---------- */
