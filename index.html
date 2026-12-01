@@ -138,6 +138,13 @@ tr:hover td{background:#fafafa;}
 .tag-r{background:var(--rl);color:var(--r);}
 .tag-o{background:var(--ol);color:var(--o);}
 </style>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1a56db">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="الحضور">
 </head>
 <body>
 
@@ -5556,6 +5563,7 @@ function _qrRow(m,showSv){
     +'<td><div style="display:flex;gap:4px;flex-wrap:wrap">'
       +'<button class="btn bg" style="font-size:10px;padding:4px 8px" '+(ready?'':'disabled ')+'onclick="qrShareWhatsApp(\''+m.code+'\')">📲 صورة</button>'
       +'<button class="btn bw" style="font-size:10px;padding:4px 8px" '+((ready&&hasPhone)?'':'disabled ')+'onclick="qrWhatsAppLink(\''+m.code+'\')">💬 لينك</button>'
+      +'<button class="btn bw" title="QR جديد" style="font-size:10px;padding:4px 8px" onclick="qrRegenerate(\''+m.code+'\')">🔄</button>'
     +'</div></td></tr>';
 }
 function renderQrCodesPage(area){
@@ -5618,6 +5626,7 @@ function qrOpen(code){
     +'</div>'
     +'<div class="modal-btns">'
       +'<button class="btn bg" onclick="qrShareWhatsApp(\''+m.code+'\')">📲 واتساب</button>'
+      +'<button class="btn bo" onclick="qrRegenerate(\''+m.code+'\')">🔄 QR جديد</button>'
       +'<button class="btn bw" onclick="closeModal()">إغلاق</button>'
     +'</div>';
   document.getElementById('memberModal').classList.add('on');
@@ -5636,28 +5645,91 @@ async function qrBackfill(){
   renderCurrentPage();
 }
 
-/* ---------- ربط التاب في الواجهة ---------- */
+/* ---------- تجديد QR لعضو (يبطّل القديم) ---------- */
+async function qrRegenerate(code){
+  let m=_qrMember(code);if(!m)return;
+  if(!window.confirm('هيتعمل QR جديد لـ '+m.name+' والـ QR القديم (الكارت أو الصورة أو اللينك) هيبطل يشتغل. نكمل؟'))return;
+  let upd=Object.assign({},m,{qrToken:_genQrToken()});
+  let i=DB.members.findIndex(function(x){return x.code===code;});
+  if(i>=0)DB.members[i]=upd;
+  logActivity('تجديد QR: '+m.name+' ('+m.code+')');
+  await saveDB({membersPatch:{upsert:[upd]}});
+  toast('✓ اتجدد QR '+m.name,'ok',true);
+  closeModal();
+  if(currentTab==='qrCodes')qrFilter(false);
+}
+
+/* ---------- سجل النشاط (المسئول العام والمراقب) ---------- */
+let _logState={limit:50};
+const _VIEWER_NAME='مراقب';
+function _logAllowed(){return !!currentUser&&isSuperAdmin();}
+function _logEntries(){
+  // المراقب مخفي: أي أثر قديم باسمه مبيظهرش
+  return (DB.activityLog||[]).filter(function(e){
+    if(!e)return false;
+    if(e.user===_VIEWER_NAME)return false;
+    if(/(^|:\s)مراقب$/.test(String(e.msg||'')))return false;
+    return true;
+  });
+}
+function renderActLogPage(area){
+  area.innerHTML='<div class="page"><div class="card">'
+    +'<div class="card-title">📋 سجل النشاط (<span id="logCount">0</span>)</div>'
+    +'<input id="logSearch" placeholder="🔍 بحث في النشاط أو اسم المستخدم..." oninput="logFilter(true)" style="width:100%;margin-bottom:8px;padding:7px 10px;border:1.5px solid var(--bd);border-radius:7px;font-size:12px;outline:none">'
+    +'<div class="tbl-wrap"><table><thead><tr><th>الوقت</th><th>المستخدم</th><th>النشاط</th></tr></thead><tbody id="logTbody"></tbody></table></div>'
+    +'<div id="logMore" style="text-align:center;margin-top:8px"></div>'
+    +'<div style="font-size:10px;color:var(--txm);margin-top:8px">بيتحفظ آخر 500 نشاط بس.</div>'
+    +'</div></div>';
+  logFilter(true);
+}
+function logFilter(reset){
+  if(reset)_logState.limit=50;
+  let q=((document.getElementById('logSearch')||{}).value||'').trim().toLowerCase();
+  let list=_logEntries().filter(function(e){
+    return !q||String(e.msg||'').toLowerCase().indexOf(q)>=0||String(e.user||'').toLowerCase().indexOf(q)>=0;
+  });
+  let shown=list.slice(0,_logState.limit);
+  let tb=document.getElementById('logTbody');
+  if(tb)tb.innerHTML=shown.length?shown.map(function(e){
+    let t='';
+    try{t=new Date(e.ts).toLocaleString('ar-EG',{dateStyle:'medium',timeStyle:'short'});}catch(x){}
+    return '<tr><td style="font-size:11px;white-space:nowrap">'+_qe(t)+'</td><td style="font-weight:700">'+_qe(e.user||'—')+'</td><td>'+_qe(e.msg||'')+'</td></tr>';
+  }).join(''):'<tr><td colspan="3" style="text-align:center;color:var(--txm);padding:18px">لا يوجد نشاط</td></tr>';
+  let c=document.getElementById('logCount');if(c)c.textContent=list.length;
+  let mo=document.getElementById('logMore');
+  if(mo)mo.innerHTML=list.length>shown.length?'<button class="btn bw" style="font-size:11px" onclick="logShowMore()">عرض المزيد ('+(list.length-shown.length)+')</button>':'';
+}
+function logShowMore(){_logState.limit+=50;logFilter(false);}
+
+/* ---------- ربط التابات في الواجهة ---------- */
 const _origBuildUI_qr=buildUI;
 buildUI=function(){
   _origBuildUI_qr();
-  if(!_qrAllowed())return;
   let bar=document.getElementById('tabsBar');
   if(!bar)return;
-  let btn=document.createElement('button');
-  btn.textContent='🔳 أكواد QR';
-  btn.onclick=function(){
-    currentTab='qrCodes';
-    document.querySelectorAll('.tabs-bar button').forEach(function(b){b.classList.remove('on');});
-    btn.classList.add('on');
-    renderCurrentPage();
-  };
-  bar.appendChild(btn);
+  function addTab(label,id){
+    let btn=document.createElement('button');
+    btn.textContent=label;
+    btn.onclick=function(){
+      currentTab=id;
+      document.querySelectorAll('.tabs-bar button').forEach(function(b){b.classList.remove('on');});
+      btn.classList.add('on');
+      renderCurrentPage();
+    };
+    bar.appendChild(btn);
+  }
+  if(_qrAllowed())addTab('🔳 أكواد QR','qrCodes');
+  if(_logAllowed())addTab('📋 سجل النشاط','actLog');
 };
 const _origRenderCurrentPage_qr=renderCurrentPage;
 renderCurrentPage=function(){
+  let area=document.getElementById('pagesArea');
   if(currentTab==='qrCodes'){
-    let area=document.getElementById('pagesArea');
     if(area&&_qrAllowed())renderQrCodesPage(area);
+    return;
+  }
+  if(currentTab==='actLog'){
+    if(area&&_logAllowed())renderActLogPage(area);
     return;
   }
   return _origRenderCurrentPage_qr();
@@ -5778,6 +5850,13 @@ try{
   new MutationObserver(function(){qrInjectScanBtn();}).observe(document.body,{childList:true,subtree:true});
 }catch(e){}
 qrInjectScanBtn();
+
+// تسجيل الـ service worker (PWA) — شغال بس على HTTPS ولو sw.js مرفوع جنب الملف
+try{
+  if('serviceWorker' in navigator&&location.protocol==='https:'){
+    window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
+  }
+}catch(e){}
 
 </script>
 
