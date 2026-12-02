@@ -2197,7 +2197,7 @@ window.addEventListener('load',async()=>{
   updateOfflineBanner();
   try{
     document.getElementById('loadingMsg').textContent='جاري التحميل...';
-    if((typeof isQrMode==='function'&&isQrMode())||(typeof isRegMode==='function'&&isRegMode())||(typeof isPwaMode==='function'&&isPwaMode())){
+    if((typeof isQrMode==='function'&&isQrMode())||(typeof isRegMode==='function'&&isRegMode())||(typeof isPwaMode==='function'&&isPwaMode())||(typeof isMePage==='function'&&isMePage())){
       // صفحات عامة (تسجيل / متابعة طلب / QR شخصي): مش بتحمّل الداتا — بتكلّم دوال محدودة في Supabase
       window.__PUBLIC_ONLY=true;
       DB=fixDB(JSON.parse(JSON.stringify(DEF)));
@@ -2210,6 +2210,9 @@ window.addEventListener('load',async()=>{
   }finally{
     hideLoading();
     // وضع التسجيل الذاتي: لو الرابط فيه #register نعرض شاشة التسجيل بدل الدخول
+    if(typeof isMePage==='function'&&isMePage()){
+      if(typeof showMePage==='function'){showMePage();return;}
+    }
     if(typeof isPwaMode==='function'&&isPwaMode()){
       if(typeof showPwaCheck==='function'){showPwaCheck();return;}
     }
@@ -5448,6 +5451,12 @@ function _waNum(p){
   if(d.charAt(0)==='0')d=d.slice(1);
   return '20'+d;
 }
+function qrMeLink(){return location.href.split('#')[0]+'#me';}
+function qrCopyMeLink(){
+  let l=qrMeLink();
+  try{navigator.clipboard.writeText(l).then(function(){toast('✓ اتنسخ الرابط','ok',true);},function(){window.prompt('انسخ الرابط:',l);});}
+  catch(e){window.prompt('انسخ الرابط:',l);}
+}
 function qrPublicLink(m){
   return location.href.split('#')[0]+'#qr='+encodeURIComponent(qrPayload(m));
 }
@@ -5489,7 +5498,7 @@ function _qrMember(code){return (DB.members||[]).find(function(x){return x.code=
 async function qrShareWhatsApp(code){
   let m=_qrMember(code);
   if(!m||!m.qrToken){toast('الـ QR لسه مش جاهز للعضو ده','warn');return;}
-  let msg='أهلاً '+m.name+'\nده كود حضورك: '+m.code+'\nاعرض الـ QR ده للخادم وقت الحضور.';
+  let msg='أهلاً '+m.name+'\nده كود حضورك: '+m.code+'\nاعرض الـ QR ده للخادم وقت الحضور.\n\nكود دخول صفحتك: '+m.code+'-'+m.qrToken+'\nصفحتك (حضورك ونقطك): '+qrMeLink();
   try{
     let blob=await qrCardBlob(m);
     let file=new File([blob],'QR-'+m.code+'.png',{type:'image/png'});
@@ -5507,7 +5516,7 @@ function qrWhatsAppLink(code){
   if(!m||!m.qrToken){toast('الـ QR لسه مش جاهز للعضو ده','warn');return;}
   let n=_waNum(m.phone);
   if(!n){toast('مفيش رقم تليفون للعضو ده','warn');return;}
-  let msg='أهلاً '+m.name+'\nكود حضورك: '+m.code+'\nافتح اللينك ده تشوف الـ QR بتاعك:\n'+qrPublicLink(m);
+  let msg='أهلاً '+m.name+'\nكود حضورك: '+m.code+'\nكود دخول صفحتك: '+m.code+'-'+m.qrToken+'\nافتح اللينك ده تشوف الـ QR وحضورك ونقطك:\n'+qrPublicLink(m);
   window.open('https://wa.me/'+n+'?text='+encodeURIComponent(msg),'_blank');
 }
 
@@ -5524,6 +5533,7 @@ function _qrHtmlFromInfo(info){
     +'<div style="background:#fff;border-radius:8px;padding:8px;display:inline-block">'+qrSvg(info.memberCode+':'+info.qrToken,210)+'</div>'
     +'<div dir="ltr" style="font-size:22px;font-weight:800;color:#047857;letter-spacing:2px;margin-top:8px">'+_qe(info.memberCode)+'</div>'
     +'<div style="font-size:11px;color:#6b7280;margin-top:6px;line-height:1.6">خد سكرين شوت للـ QR ده واعرضه للخادم وقت الحضور</div>'
+    +'<button type="button" onclick="location.hash=\'qr=\'+encodeURIComponent(\''+_qe(info.memberCode)+':'+_qe(info.qrToken)+'\');location.reload()" style="margin-top:10px;padding:9px 16px;border:none;border-radius:9px;background:#1a56db;color:#fff;font-size:13px;font-weight:800;cursor:pointer">📋 صفحتي (حضوري ونقطي)</button>'
     +'</div>';
 }
 if(typeof serviceByRegCode==='function'){
@@ -5676,6 +5686,7 @@ function renderQrCodesPage(area){
       +'<div class="card-title" style="margin-bottom:0">🔳 أكواد QR (<span id="qrCount">0</span>)</div>'
       +((isSA&&missingAll)?'<button class="btn bo" style="font-size:11px" onclick="qrBackfill()">⚙️ تجهيز QR لـ '+missingAll+' عضو</button>':'')
     +'</div>'
+    +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#eff6ff;border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:12px"><span style="font-weight:700;color:#1e3a8a">🔗 صفحة المخدوم العامة (رقم الطلب أو كود الدخول):</span><span dir="ltr" style="word-break:break-all;color:#1a56db">'+_qe(qrMeLink())+'</span><button class="btn bw" type="button" style="font-size:11px;padding:3px 10px" onclick="qrCopyMeLink()">نسخ</button></div>'
     +((!isSA&&missingMine)?'<div class="status-bar warn">'+missingMine+' عضو QR بتاعهم لسه مش جاهز — اطلب من المسئول العام يجهّزه</div>':'')
     +'<div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">'
       +'<input id="qrSearch" placeholder="🔍 بحث بالاسم أو الكود أو التليفون..." oninput="qrFilter(true)" style="flex:1;min-width:160px;padding:7px 10px;border:1.5px solid var(--bd);border-radius:7px;font-size:12px;outline:none">'
@@ -5707,19 +5718,29 @@ function qrFilter(reset){
   if(more)more.innerHTML=list.length>shown.length?'<button class="btn bw" style="font-size:11px" onclick="qrShowMore()">عرض المزيد ('+(list.length-shown.length)+')</button>':'';
 }
 function qrShowMore(){_qrState.limit+=40;qrFilter(false);}
-function qrOpen(code){
+function qrCopyLoginCode(code){
+  let m=_qrMember(code);if(!m||!m.qrToken)return;
+  let t=m.code+'-'+m.qrToken;
+  try{navigator.clipboard.writeText(t).then(function(){toast('✓ اتنسخ كود الدخول','ok',true);},function(){window.prompt('انسخ الكود:',t);});}
+  catch(e){window.prompt('انسخ الكود:',t);}
+}
+function qrOpen(code,isNew){
   let m=_qrMember(code);if(!m||!m.qrToken)return;
   let box=document.getElementById('memberModalBox');
   box.classList.remove('wide');
-  box.innerHTML='<div class="modal-title">'+_qe(m.name)+'</div>'
+  let hasPhone=!!_waNum(m.phone);
+  box.innerHTML='<div class="modal-title">'+(isNew?'✅ تم إضافة العضو — ':'')+_qe(m.name)+'</div>'
     +'<div style="text-align:center">'
-      +'<div style="border:1.5px dashed var(--p);border-radius:12px;padding:12px;background:#f8faff">'+qrSvg(qrPayload(m),240)+'</div>'
+      +'<div style="border:1.5px dashed var(--p);border-radius:12px;padding:12px;background:#f8faff">'+qrSvg(qrPayload(m),230)+'</div>'
       +'<div dir="ltr" style="font-size:24px;font-weight:800;color:var(--p);letter-spacing:2px;margin-top:8px">'+_qe(m.code)+'</div>'
-      +(m.phone?'<div dir="ltr" style="font-size:12px;color:var(--txm);margin-top:2px">'+_qe(m.phone)+'</div>':'')
+      +'<div style="margin-top:8px;background:#f3f4f6;border-radius:10px;padding:8px"><div style="font-size:11px;color:var(--txm)">كود دخول صفحته</div><div dir="ltr" style="font-size:15px;font-weight:800;letter-spacing:1.5px;user-select:all">'+_qe(m.code)+'-'+_qe(m.qrToken)+'</div></div>'
+      +(m.phone?'<div dir="ltr" style="font-size:12px;color:var(--txm);margin-top:6px">'+_qe(m.phone)+'</div>':'')
     +'</div>'
-    +'<div class="modal-btns">'
-      +'<button class="btn bg" onclick="qrShareWhatsApp(\''+m.code+'\')">📲 واتساب</button>'
-      +'<button class="btn bo" onclick="qrRegenerate(\''+m.code+'\')">🔄 QR جديد</button>'
+    +'<div class="modal-btns" style="flex-wrap:wrap">'
+      +'<button class="btn bg" onclick="qrShareWhatsApp(\''+m.code+'\')">📲 واتساب (صورة)</button>'
+      +'<button class="btn bw" '+(hasPhone?'':'disabled ')+'onclick="qrWhatsAppLink(\''+m.code+'\')">💬 لينك</button>'
+      +'<button class="btn bw" onclick="qrCopyLoginCode(\''+m.code+'\')">📋 نسخ الكود</button>'
+      +(isNew?'':'<button class="btn bo" onclick="qrRegenerate(\''+m.code+'\')">🔄 QR جديد</button>')
       +'<button class="btn bw" onclick="closeModal()">إغلاق</button>'
     +'</div>';
   document.getElementById('memberModal').classList.add('on');
@@ -6171,6 +6192,528 @@ async function showPwaCheck(){
     +(canInstall?'<button onclick="pwaInstall()" style="margin-top:12px;width:100%;padding:12px;border:none;border-radius:10px;background:#1a56db;color:#fff;font-size:14px;font-weight:800;cursor:pointer">📲 تثبيت التطبيق</button>':'')
     +'<div style="margin-top:10px;font-size:10px;color:#9ca3af;word-break:break-all">'+_qe(ua)+'</div>'
     +'</div></div>';
+}
+
+</script>
+<script>
+'use strict';
+/* ============================================================
+   الشكل الجديد: الصفحة الرئيسية + قايمة جانبية + نقط الالتزام + صفحة المخدوم
+   ============================================================ */
+
+/* ---------- ستايل ---------- */
+(function(){
+  let st=document.createElement('style');
+  st.id='uiNewStyle';
+  st.textContent=''
+  +'.topbar{background:linear-gradient(90deg,#0f2a5e,#1a3f8f)!important;}'
+  +'.hm-wrap{max-width:1100px;margin:0 auto;padding:12px;}'
+  +'.hm-banner{border-radius:16px;padding:22px 20px;background:linear-gradient(120deg,#dbeafe 0%,#eff6ff 55%,#fff 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;overflow:hidden;position:relative;margin-bottom:12px;border:1px solid #dbeafe}'
+  +'.hm-banner h2{font-size:20px;font-weight:800;color:#0f2a5e;margin-bottom:4px}'
+  +'.hm-banner p{font-size:13px;color:#1e3a8a}'
+  +'.hm-banner .hm-art{font-size:64px;opacity:.9;line-height:1}'
+  +'.hm-cards{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px}'
+  +'.hm-card{border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:4px;border:1px solid transparent}'
+  +'.hm-card .v{font-size:26px;font-weight:800;line-height:1.1}'
+  +'.hm-card .l{font-size:12px;font-weight:700}'
+  +'.hm-c1{background:#eaf1ff;border-color:#cfe0ff;color:#1a56db}'
+  +'.hm-c2{background:#e8f8ef;border-color:#c6efd7;color:#0e9f6e}'
+  +'.hm-c3{background:#fdecec;border-color:#f8cdcd;color:#e02424}'
+  +'.hm-c4{background:#f3edff;border-color:#e0d4ff;color:#6d28d9}'
+  +'.hm-go{grid-column:1/-1;border:none;border-radius:14px;padding:14px;background:linear-gradient(90deg,#1a56db,#2563eb);color:#fff;font-size:16px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 6px 16px rgba(26,86,219,.3)}'
+  +'.hm-grid{display:grid;grid-template-columns:1fr;gap:12px}'
+  +'.hm-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700}'
+  +'.hm-ok{background:#d5f5e3;color:#0e9f6e}.hm-no{background:#fde8e8;color:#e02424}.hm-na{background:#f3f4f6;color:#6b7280}'
+  +'.hm-note{background:#eaf1ff;color:#1e3a8a;border-radius:12px;padding:10px 12px;font-size:12px;font-weight:700;margin-top:10px}'
+  +'.hm-act{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--bd)}'
+  +'.hm-act:first-child{border-top:none}'
+  +'.hm-dot{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;flex:none}'
+  +'.hm-pg{display:flex;gap:4px;align-items:center;justify-content:space-between;margin-top:10px;flex-wrap:wrap}'
+  +'.hm-pg button{min-width:30px;height:30px;border:1px solid var(--bd);background:#fff;border-radius:7px;font-weight:700;cursor:pointer}'
+  +'.hm-pg button.on{background:var(--p);color:#fff;border-color:var(--p)}'
+  +'.hm-star{font-weight:800;color:#b45309}'
+  +'@media(min-width:700px){.hm-cards{grid-template-columns:2fr repeat(4,1fr)}.hm-go{grid-column:auto;grid-row:1}.hm-banner h2{font-size:24px}}'
+  +'@media(min-width:1000px){.hm-grid{grid-template-columns:340px 1fr}}'
+  /* القايمة الجانبية على الشاشات الكبيرة */
+  +'@media(min-width:900px){'
+  +'#mainWrap:not(.hidden){display:grid;grid-template-columns:230px minmax(0,1fr);grid-template-rows:48px 1fr;min-height:100vh}'
+  +'#mainWrap>.topbar{grid-column:1/-1;grid-row:1}'
+  +'#mainWrap>.tabs-bar{grid-column:1;grid-row:2;flex-direction:column;align-items:stretch;gap:4px;padding:14px 10px;background:#12307a;border:none;position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}'
+  +'#mainWrap>.tabs-bar button{text-align:right;color:#dbe6ff;padding:12px 14px;font-size:14px;border-radius:10px;border-bottom:none;margin:0}'
+  +'#mainWrap>.tabs-bar button:hover{background:rgba(255,255,255,.08)}'
+  +'#mainWrap>.tabs-bar button.on{background:var(--p);color:#fff}'
+  +'#mainWrap>#pagesArea{grid-column:2;grid-row:2;min-width:0}'
+  +'.page{max-width:1000px}'
+  +'}';
+  document.head.appendChild(st);
+})();
+
+/* ---------- أدوات ---------- */
+function _hmActive(m){return m.active!==false&&m.seasonStatus!=='pending'&&!m.pendingIncoming;}
+function _hmFmtDate(d){return d?String(d).replace(/-/g,'/'):'—';}
+function _ptsAllowed(){
+  if(!currentUser)return false;
+  let r=currentUser.role;
+  return r==='superadmin'||r==='viewer'||r==='service_admin'||r==='section_admin'||r==='category_admin'||r==='year_admin'||r==='servant'||r==='theatre_servant';
+}
+function _hmStats(){
+  let tk=todayKey();
+  let scope=(getMyMembers()||[]).filter(_hmActive);
+  let inScope={};scope.forEach(function(m){inScope[m.code]=1;});
+  let recToday={},lastPresent={};
+  (DB.records||[]).forEach(function(r){
+    if(!inScope[r.code])return;
+    if(r.date===tk)recToday[r.code]=r.status;
+    if(r.status==='حاضر'&&(!lastPresent[r.code]||r.date>lastPresent[r.code]))lastPresent[r.code]=r.date;
+  });
+  let status={},present=0,started=false;
+  scope.forEach(function(m){
+    let s=(DB.todayAtt&&DB.todayAtt[m.code])?'حاضر':(recToday[m.code]||'');
+    status[m.code]=s;
+    if(s==='حاضر')present++;
+    if(s)started=true;
+  });
+  let total=scope.length;
+  return {scope:scope,status:status,lastPresent:lastPresent,total:total,present:present,started:started,
+          absent:started?total-present:null,rate:(started&&total)?Math.round(present/total*1000)/10:null};
+}
+function _hmScopeNote(){
+  let r=currentUser.role;
+  if(r==='superadmin'||r==='viewer')return 'الإحصائيات دي لكل الخدمات والأعضاء';
+  let svc=getServiceName(currentUser.serviceId)||'';
+  if(r==='servant'||r==='theatre_servant'){
+    let g=currentUser.groupId?getGroupName(currentUser.groupId):'';
+    return 'هذه الإحصائيات خاصة بمجموعتك فقط'+(svc||g?(' ('+[svc,g].filter(Boolean).join(' - ')+')'):'');
+  }
+  return 'هذه الإحصائيات خاصة بنطاقك'+(svc?(' ('+svc+')'):'');
+}
+function _hmGoTab(id){
+  let bar=document.getElementById('tabsBar');if(!bar)return;
+  let b=Array.prototype.find.call(bar.children,function(x){return (x.getAttribute('onclick')||'').indexOf("'"+id+"'")>=0;});
+  if(b)switchTab(id,b);
+}
+function _hmActivity(st){
+  let items=[];
+  if(currentUser.role==='superadmin'||currentUser.role==='viewer'){
+    let src=(typeof _logEntries==='function')?_logEntries():(DB.activityLog||[]);
+    src.slice(0,6).forEach(function(e){items.push({icon:'🕘',bg:'#e8f0fe',t:e.msg||'',sub:e.user||''});});
+  }else{
+    let keys=Object.keys(DB.todayAtt||{}).filter(function(c){return st.status[c]==='حاضر';}).reverse().slice(0,6);
+    keys.forEach(function(c){
+      let m=(DB.members||[]).find(function(x){return x.code===c;});
+      let a=DB.todayAtt[c]||{};
+      items.push({icon:'✓',bg:'#d5f5e3',t:'تم تسجيل حضور: '+(m?m.name:c),sub:a.time||''});
+    });
+  }
+  return items;
+}
+
+/* ---------- الصفحة الرئيسية ---------- */
+let _hmState={q:'',page:1};
+const _HM_PER=8;
+function renderHomePage(area){
+  let st=_hmStats();
+  let uname=currentUser.role==='viewer'?'المسئول العام':(currentUser.name||'');
+  let acts=_hmActivity(st);
+  let rateTxt=st.rate==null?'—':(st.rate+'%');
+  area.innerHTML='<div class="hm-wrap">'
+   +'<div class="hm-banner"><div><h2>مرحباً بك في نظام الحضور الموحد</h2><p>أهلاً '+_qe(uname)+' — تابع حضور مخدوميك في خدمتك</p></div><div class="hm-art">⛪</div></div>'
+   +'<div class="hm-cards">'
+     +'<button class="hm-go" type="button" onclick="_hmGoTab(\'attend\')">تسجيل الحضور ← ✅</button>'
+     +'<div class="hm-card hm-c4"><div class="v">'+_qe(rateTxt)+'</div><div class="l">نسبة الحضور اليوم</div></div>'
+     +'<div class="hm-card hm-c3"><div class="v">'+(st.absent==null?'—':st.absent)+'</div><div class="l">غياب اليوم</div></div>'
+     +'<div class="hm-card hm-c2"><div class="v">'+st.present+'</div><div class="l">حضور اليوم</div></div>'
+     +'<div class="hm-card hm-c1"><div class="v">'+st.total+'</div><div class="l">مخدومين</div></div>'
+   +'</div>'
+   +'<div class="hm-grid">'
+     +'<div><div class="card"><div class="card-title">🕘 آخر الأنشطة</div>'
+       +(acts.length?acts.map(function(a){return '<div class="hm-act"><div class="hm-dot" style="background:'+a.bg+'">'+a.icon+'</div><div style="flex:1;min-width:0"><div style="font-weight:700;font-size:12px">'+_qe(a.t)+'</div><div style="font-size:11px;color:var(--txm)">'+_qe(a.sub)+'</div></div></div>';}).join(''):'<div style="color:var(--txm);font-size:12px;padding:8px 0">لا يوجد نشاط لسه</div>')
+       +'</div><div class="hm-note">ℹ️ '+_qe(_hmScopeNote())+'</div></div>'
+     +'<div class="card"><div class="card-title">👥 مخدومو مجموعتي</div>'
+       +'<input id="hmSearch" placeholder="🔍 بحث عن اسم المخدوم..." oninput="homeFilter(true)" style="width:100%;margin-bottom:8px;padding:9px 12px;border:1.5px solid var(--bd);border-radius:9px;font-size:13px;outline:none">'
+       +'<div class="tbl-wrap"><table><thead><tr><th>الاسم</th><th>الحالة اليوم</th><th>آخر حضور</th><th>⭐ النقط</th><th></th></tr></thead><tbody id="hmTbody"></tbody></table></div>'
+       +'<div id="hmPg" class="hm-pg"></div></div>'
+   +'</div></div>';
+  _hmState.q='';_hmState.page=1;
+  homeFilter(false);
+}
+function homeFilter(reset){
+  if(reset)_hmState.page=1;
+  let st=_hmStats();
+  let el=document.getElementById('hmSearch');
+  let q=((el&&el.value)||'').trim().toLowerCase();
+  let list=st.scope.filter(function(m){return !q||String(m.name||'').toLowerCase().indexOf(q)>=0||String(m.code||'').toLowerCase().indexOf(q)>=0;});
+  list.sort(function(a,b){return String(a.name||'').localeCompare(String(b.name||''),'ar');});
+  let pages=Math.max(1,Math.ceil(list.length/_HM_PER));
+  if(_hmState.page>pages)_hmState.page=pages;
+  let from=(_hmState.page-1)*_HM_PER;
+  let shown=list.slice(from,from+_HM_PER);
+  let canPts=_ptsAllowed();
+  let tb=document.getElementById('hmTbody');
+  if(tb)tb.innerHTML=shown.length?shown.map(function(m){
+    let s=st.status[m.code];
+    let chip=s==='حاضر'?'<span class="hm-chip hm-ok">✓ حاضر</span>':s==='غائب'?'<span class="hm-chip hm-no">✕ غائب</span>':'<span class="hm-chip hm-na">—</span>';
+    return '<tr>'
+      +'<td style="font-weight:700"><a href="javascript:void(0)" onclick="openMemberProfile(\''+m.code+'\')" style="color:inherit;text-decoration:none">'+_qe(m.name)+'</a></td>'
+      +'<td>'+chip+'</td>'
+      +'<td dir="ltr" style="text-align:right">'+_qe(_hmFmtDate(st.lastPresent[m.code]))+'</td>'
+      +'<td><span class="hm-star">'+(m.pts||0)+'</span>'+(canPts?' <button class="btn bw" type="button" title="إضافة نقط" style="padding:2px 8px;font-size:11px" onclick="ptsOpen(\''+m.code+'\')">＋</button>':'')+'</td>'
+      +'<td><button class="btn bw" type="button" title="ملف المخدوم" style="padding:2px 8px;font-size:12px" onclick="openMemberProfile(\''+m.code+'\')">ℹ️</button></td>'
+      +'</tr>';
+  }).join(''):'<tr><td colspan="5" style="text-align:center;color:var(--txm);padding:18px">لا يوجد مخدومين</td></tr>';
+  let pg=document.getElementById('hmPg');
+  if(pg){
+    let btns='';
+    let start=Math.max(1,Math.min(_hmState.page-2,pages-4)),end=Math.min(pages,start+4);
+    for(let i=start;i<=end;i++)btns+='<button type="button" class="'+(i===_hmState.page?'on':'')+'" onclick="homePage('+i+')">'+i+'</button>';
+    pg.innerHTML='<div style="font-size:12px;color:var(--txm)">عرض '+(list.length?(from+1):0)+' - '+(from+shown.length)+' من '+list.length+'</div>'
+      +(pages>1?'<div style="display:flex;gap:4px"><button type="button" onclick="homePage('+(_hmState.page-1)+')">›</button>'+btns+'<button type="button" onclick="homePage('+(_hmState.page+1)+')">‹</button></div>':'');
+  }
+}
+function homePage(n){
+  let st=_hmStats();
+  let pages=Math.max(1,Math.ceil(st.scope.length/_HM_PER));
+  _hmState.page=Math.max(1,Math.min(n,pages));
+  homeFilter(false);
+}
+
+/* ---------- نقط الالتزام ---------- */
+const _PTS_REASONS=['التزام','تجاوب','مشاركة','سلوك حسن','أخرى'];
+let _ptsPick=1;
+function ptsOpen(code){
+  let m=(DB.members||[]).find(function(x){return x.code===code;});
+  if(!m||!_ptsAllowed())return;
+  _ptsPick=1;
+  let box=document.getElementById('memberModalBox');
+  box.classList.remove('wide');
+  box.innerHTML='<div class="modal-title">⭐ نقط لـ '+_qe(m.name)+'</div>'
+    +'<div style="font-size:12px;color:var(--txm);margin-bottom:8px">إجمالي النقط حالياً: <b class="hm-star">'+(m.pts||0)+'</b></div>'
+    +'<div style="font-size:12px;font-weight:700;margin-bottom:4px">عدد النقط</div>'
+    +'<div id="ptsChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'
+      +[1,2,3,5,10].map(function(n){return '<button type="button" class="btn '+(n===1?'bp':'bw')+'" data-n="'+n+'" onclick="ptsChoose('+n+')" style="min-width:42px;justify-content:center">'+n+'</button>';}).join('')
+    +'</div>'
+    +'<div style="font-size:12px;font-weight:700;margin-bottom:4px">السبب</div>'
+    +'<select id="ptsReason" style="width:100%;padding:8px;border:1.5px solid var(--bd);border-radius:8px;font-size:13px;margin-bottom:8px">'+_PTS_REASONS.map(function(r){return '<option>'+_qe(r)+'</option>';}).join('')+'</select>'
+    +'<input id="ptsNote" maxlength="40" placeholder="ملاحظة قصيرة (اختياري)" style="width:100%;padding:8px;border:1.5px solid var(--bd);border-radius:8px;font-size:13px;outline:none">'
+    +'<div class="modal-btns"><button class="btn bg" type="button" onclick="ptsSave(\''+m.code+'\')">إضافة النقط</button><button class="btn bw" type="button" onclick="closeModal()">إلغاء</button></div>';
+  document.getElementById('memberModal').classList.add('on');
+}
+function ptsChoose(n){
+  _ptsPick=n;
+  document.querySelectorAll('#ptsChips button').forEach(function(b){b.className='btn '+(Number(b.getAttribute('data-n'))===n?'bp':'bw');});
+}
+async function ptsSave(code){
+  let m=(DB.members||[]).find(function(x){return x.code===code;});
+  if(!m||!_ptsAllowed())return;
+  let n=Math.floor(Number(_ptsPick));
+  if(!(n>=1&&n<=20)){toast('عدد النقط لازم يكون من 1 لـ 20','warn');return;}
+  let reason=(document.getElementById('ptsReason')||{}).value||'التزام';
+  let note=((document.getElementById('ptsNote')||{}).value||'').replace(/[<>"'`&\\]/g,'').trim().slice(0,40);
+  let entry={ts:Date.now(),p:n,r:reason+(note?': '+note:'')};
+  let upd=Object.assign({},m,{pts:(Number(m.pts)||0)+n,ptsLog:[entry].concat(m.ptsLog||[]).slice(0,60)});
+  let i=DB.members.findIndex(function(x){return x.code===code;});
+  if(i>=0)DB.members[i]=upd;
+  logActivity('نقط: +'+n+' لـ '+m.name+' ('+reason+')');
+  await saveDB({membersPatch:{upsert:[upd]}});
+  toast('✓ اتضافت '+n+' نقط لـ '+m.name,'ok',true);
+  closeModal();
+  if(currentTab==='home')homeFilter(false);
+}
+
+/* ---------- صفحة المخدوم ("صفحتي") ----------
+   بتفتح بـ: رابط شخصي (#qr=...) أو صفحة #me (رقم الطلب أو كود الدخول M001-XXXXXXXX)
+   أو من متابعة الطلب بعد الموافقة. بتعرض بيانات المخدوم هو بس. */
+function _mpParseLogin(raw){
+  raw=String(raw==null?'':raw).trim();
+  let k=/#qr=([^\s]+)/i.exec(raw);
+  if(k){try{raw=decodeURIComponent(k[1]);}catch(e){raw=k[1];}}
+  let m=/^(M\d+)[-:\s]+([A-Za-z0-9]{8})$/i.exec(raw.trim());
+  return m?{code:m[1].toUpperCase(),tok:m[2].toUpperCase()}:null;
+}
+// بيرجّع {info,basic} أو null (لو الكود/التوكن غلط) — وبيرمي خطأ لو الاتصال فشل
+async function _mpFetch(code,tok){
+  let r=await _sb.rpc('pub_member_view',{code:code,tok:tok});
+  if(r.error){
+    // لو دالة الصفحة الجديدة لسه متشغّلتش في Supabase نرجع للعرض البسيط (QR بس)
+    if(/could not find|does not exist|PGRST202|42883/i.test((r.error.message||'')+(r.error.code||''))){
+      let r2=await _sb.rpc('pub_qr_view',{code:code,tok:tok});
+      if(r2.error)throw r2.error;
+      return r2.data?{info:r2.data,basic:true}:null;
+    }
+    throw r.error;
+  }
+  return r.data?{info:r.data,basic:false}:null;
+}
+function _mpBox(inner,flat){
+  return '<div style="background:#fff;border-radius:16px;padding:16px;margin-bottom:12px;'+(flat?'border:1px solid #e5e7eb':'box-shadow:0 10px 30px rgba(0,0,0,.2)')+'">'+inner+'</div>';
+}
+function _memberPageHtml(info,code,tok,basic,flat){
+  let stat=function(v,l,c){return '<div style="flex:1;min-width:0;text-align:center;border-radius:12px;padding:10px 4px;background:'+c[0]+';color:'+c[1]+'"><div style="font-size:20px;font-weight:800">'+v+'</div><div style="font-size:11px;font-weight:700">'+l+'</div></div>';};
+  let html=_mpBox('<div style="text-align:center"><div style="font-weight:800;font-size:18px;color:#0f2a5e">'+_qe(info.name)+'</div>'
+    +'<div style="font-size:12px;color:#6b7280;margin-top:2px">'+_qe(info.serviceName||'')+'</div>'
+    +(info.servantName?'<div style="font-size:12px;color:#1a56db;font-weight:700;margin-top:6px">خادمك: '+_qe(info.servantName)+'</div>':'')+'</div>',flat);
+  if(!basic){
+    let pr=Number(info.presentDays)||0,ab=Number(info.absentDays)||0;
+    let rate=(pr+ab)?Math.round(pr/(pr+ab)*100)+'%':'—';
+    html+=_mpBox('<div style="display:flex;gap:8px">'
+      +stat(pr,'أيام الحضور',['#e8f8ef','#0e9f6e'])
+      +stat(ab,'أيام الغياب',['#fdecec','#e02424'])
+      +stat(rate,'نسبة الحضور',['#f3edff','#6d28d9'])
+      +stat('⭐ '+(Number(info.points)||0),'النقط',['#fff7e0','#b45309'])
+      +'</div>',flat);
+  }
+  html+=_mpBox('<div style="font-weight:800;font-size:13px;color:#1a56db;margin-bottom:8px;text-align:center">كود الحضور بتاعك</div>'
+    +'<div style="border:1.5px dashed #1a56db;border-radius:12px;padding:12px;background:#f8faff">'+qrSvg(code+':'+tok,220)+'</div>'
+    +'<div dir="ltr" style="text-align:center;font-size:24px;font-weight:800;color:#1a56db;letter-spacing:2px;margin-top:8px">'+_qe(code)+'</div>'
+    +'<div style="font-size:11px;color:#6b7280;margin-top:6px;text-align:center;line-height:1.6">اعرض الـ QR ده للخادم وقت الحضور (ممكن تاخد سكرين شوت)</div>'
+    +'<div style="margin-top:10px;background:#f3f4f6;border-radius:10px;padding:8px;text-align:center"><div style="font-size:11px;color:#6b7280">كود دخول صفحتك (احتفظ بيه)</div><div dir="ltr" style="font-size:16px;font-weight:800;letter-spacing:1.5px;color:#111827;user-select:all">'+_qe(code)+'-'+_qe(tok)+'</div></div>',flat);
+  if(!basic&&Array.isArray(info.recent)&&info.recent.length){
+    html+=_mpBox('<div style="font-weight:800;font-size:13px;color:#1a56db;margin-bottom:6px">📅 آخر حضور</div>'
+      +info.recent.map(function(r){
+        let ok=r.status==='حاضر';
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid #f1f5f9;font-size:13px"><span dir="ltr">'+_qe(_hmFmtDate(r.date))+'</span><span class="hm-chip '+(ok?'hm-ok':'hm-no')+'">'+(ok?'✓ حاضر':'✕ غائب')+'</span></div>';
+      }).join(''),flat);
+  }
+  if(!basic&&Array.isArray(info.ptsLog)&&info.ptsLog.length){
+    html+=_mpBox('<div style="font-weight:800;font-size:13px;color:#b45309;margin-bottom:6px">⭐ سجل النقط</div>'
+      +info.ptsLog.map(function(e){
+        let d='';try{d=new Date(e.ts).toLocaleDateString('ar-EG',{day:'numeric',month:'short'});}catch(x){}
+        return '<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #f1f5f9;font-size:13px"><span>'+_qe(e.r||'')+'</span><span style="white-space:nowrap"><b class="hm-star">+'+_qe(e.p)+'</b> <span style="font-size:11px;color:#9ca3af">'+_qe(d)+'</span></span></div>';
+      }).join(''),flat);
+  }
+  return html;
+}
+function _mpRemember(code,tok){try{localStorage.setItem('my_member_page',JSON.stringify({code:code,tok:tok}));}catch(e){}}
+function _mpForget(){try{localStorage.removeItem('my_member_page');}catch(e){}}
+function _mpHideOthers(){
+  let g=document.getElementById('gateScreen');if(g)g.style.display='none';
+  let ls=document.getElementById('loginScreen');if(ls)ls.classList.add('hidden');
+  let rs=document.getElementById('regScreen');if(rs)rs.style.display='none';
+}
+function _mpHost(id){
+  let host=document.getElementById(id);
+  if(!host){
+    host=document.createElement('div');
+    host.id=id;
+    host.style.cssText='position:fixed;inset:0;z-index:6000;background:linear-gradient(135deg,#1e40af,#1a56db);overflow:auto;padding:16px';
+    document.body.appendChild(host);
+  }
+  host.style.display='block';
+  return host;
+}
+function _mpWrap(inner){return '<div style="max-width:440px;margin:0 auto;direction:rtl">'+inner+'</div>';}
+function _mpError(net){
+  return _mpBox(net
+    ?'<div style="text-align:center"><div style="font-size:44px">📡</div><div style="font-weight:800;font-size:15px;color:#d97706;margin-top:8px">مشكلة في الاتصال</div><div style="font-size:12px;color:#6b7280;margin-top:6px">اتأكد من النت وجرّب تاني</div></div>'
+    :'<div style="text-align:center"><div style="font-size:44px">⚠️</div><div style="font-weight:800;font-size:15px;color:#dc2626;margin-top:8px">الكود أو الرابط ده غير صحيح أو اتغيّر</div><div style="font-size:12px;color:#6b7280;margin-top:6px">تواصل مع خادمك عشان يبعتلك كود جديد</div></div>');
+}
+
+/* رابط شخصي #qr=... */
+async function showQrScreen(){
+  _mpHideOthers();
+  let host=_mpHost('qrScreen');
+  host.innerHTML=_mpWrap(_mpBox('<div style="text-align:center;color:#6b7280;font-size:13px">جاري التحميل...</div>'));
+  let v='';
+  try{v=decodeURIComponent((location.hash||'').slice(4));}catch(e){}
+  let parts=v.split(':'),code=(parts[0]||'').toUpperCase(),tok=(parts[1]||'').toUpperCase();
+  let mp=null,net=false;
+  try{mp=await _mpFetch(code,tok);}catch(e){net=true;}
+  if(!mp){host.innerHTML=_mpWrap(_mpError(net));return;}
+  _mpRemember(code,tok); // عشان صفحة #me تفتح له على طول من نفس الموبايل
+  host.innerHTML=_mpWrap(_memberPageHtml(mp.info,code,tok,mp.basic,false));
+}
+
+/* صفحة #me: رقم الطلب أو كود الدخول */
+function isMePage(){
+  try{return /^#me\/?$/.test(location.hash||'');}catch(e){return false;}
+}
+function _meEntryHtml(errMsg){
+  return _mpBox('<div style="text-align:center;margin-bottom:12px"><div style="font-size:34px">✝️</div><div style="font-weight:800;font-size:18px;color:#0f2a5e">صفحتي</div><div style="font-size:12px;color:#6b7280;margin-top:3px">اكتب رقم طلبك أو كود الدخول بتاعك</div></div>'
+    +'<div id="meErr" style="'+(errMsg?'':'display:none;')+'color:#dc2626;font-size:12px;font-weight:700;margin-bottom:8px;text-align:center">'+_qe(errMsg||'')+'</div>'
+    +'<input id="meInput" dir="ltr" placeholder="R-XXXXXXXX أو M001-XXXXXXXX" autocapitalize="characters" onkeydown="if(event.key===\'Enter\')meOpen()" style="width:100%;padding:12px 14px;border:1.5px solid #d1d5db;border-radius:10px;font-size:14px;text-align:center;letter-spacing:1px;margin-bottom:10px;box-sizing:border-box;text-transform:uppercase">'
+    +'<button type="button" onclick="meOpen()" style="width:100%;padding:12px;background:#1a56db;color:#fff;border:none;border-radius:10px;font-size:14px;font-weight:800;cursor:pointer">فتح صفحتي</button>'
+    +'<button type="button" onclick="meScan()" style="width:100%;padding:10px;background:#eff6ff;color:#1a56db;border:none;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;margin-top:8px">📷 مسح QR (من كارت أو جهاز تاني)</button>'
+    +'<div style="font-size:11px;color:#6b7280;margin-top:10px;line-height:1.7;text-align:center">رقم الطلب وصلك بعد التسجيل. كود الدخول مكتوب تحت الـ QR بتاعك.</div>',false);
+}
+async function showMePage(){
+  _mpHideOthers();
+  let host=_mpHost('meScreen');
+  try{
+    let s=JSON.parse(localStorage.getItem('my_member_page')||'null');
+    if(s&&s.code&&s.tok){await _meShow(s.code,s.tok,true);return;}
+  }catch(e){}
+  host.innerHTML=_mpWrap(_meEntryHtml(''));
+}
+async function _meShow(code,tok,fromSaved){
+  let host=_mpHost('meScreen');
+  host.innerHTML=_mpWrap(_mpBox('<div style="text-align:center;color:#6b7280;font-size:13px">جاري التحميل...</div>'));
+  let mp=null,net=false;
+  try{mp=await _mpFetch(code,tok);}catch(e){net=true;}
+  if(!mp){
+    if(!net)_mpForget();
+    host.innerHTML=_mpWrap(net?(_mpError(true)+'<button type="button" onclick="_meShow(\''+_qe(code)+'\',\''+_qe(tok)+'\')" style="width:100%;padding:12px;border:none;border-radius:10px;background:#fff;color:#1a56db;font-weight:800;cursor:pointer">إعادة المحاولة</button>'):_meEntryHtml(fromSaved?'الكود المحفوظ مبقاش صالح — اكتب كود جديد':'الكود ده غير صحيح'));
+    return;
+  }
+  _mpRemember(code,tok);
+  host.innerHTML=_mpWrap(_memberPageHtml(mp.info,code,tok,mp.basic,false)
+    +'<div style="display:flex;gap:8px"><button type="button" onclick="_meShow(\''+_qe(code)+'\',\''+_qe(tok)+'\')" style="flex:1;padding:11px;border:none;border-radius:10px;background:#fff;color:#1a56db;font-weight:800;cursor:pointer">🔄 تحديث</button>'
+    +'<button type="button" onclick="meLogout()" style="flex:1;padding:11px;border:none;border-radius:10px;background:rgba(255,255,255,.2);color:#fff;font-weight:700;cursor:pointer">مش أنا / خروج</button></div>');
+}
+function meLogout(){_mpForget();let h=_mpHost('meScreen');h.innerHTML=_mpWrap(_meEntryHtml(''));}
+// رقم الطلب → (قيد المراجعة / مرفوض / اتوافق عليه) ، أو كود الدخول → صفحة المخدوم
+async function _meResolve(raw){
+  let login=_mpParseLogin(raw);
+  if(login)return {type:'member',code:login.code,tok:login.tok};
+  let code=String(raw||'').trim().toUpperCase();
+  if(!code)return null;
+  let r=await _sb.rpc('pub_reg_track',{code:code});
+  if(r.error)throw r.error;
+  let info=r.data;
+  if(!info)return null;
+  if(info.status==='approved'&&info.memberCode&&info.qrToken)return {type:'member',code:info.memberCode,tok:info.qrToken,req:info};
+  return {type:'status',info:info};
+}
+function _statusCardHtml(info,flat){
+  let icon,color,msg;
+  if(info.status==='approved'){icon='✅';color='#047857';msg='تم تفعيلك! خادمك المسئول: '+_qe(info.servantName||'خادمك');}
+  else if(info.status==='rejected'){icon='❌';color='#dc2626';msg='لم يتم قبول طلبك، من فضلك تواصل مع مسئول الخدمة';}
+  else{icon='⏳';color='#d97706';msg='طلبك لسه تحت المراجعة، هيتم المراجعة قريبًا';}
+  return _mpBox('<div style="text-align:center;padding:6px 4px"><div style="font-size:46px">'+icon+'</div>'
+    +'<div style="font-weight:800;font-size:15px;color:'+color+';margin:10px 0;line-height:1.6">'+msg+'</div>'
+    +'<div style="font-size:11px;color:#9ca3af">'+_qe(info.name)+' — '+_qe(info.serviceName)+'</div>'
+    +((info.status==='approved'&&info.memberCode)?_qrHtmlFromInfo(info):'')+'</div>',flat);
+}
+async function meOpen(){
+  let raw=(document.getElementById('meInput')||{}).value||'';
+  let host=_mpHost('meScreen');
+  let res=null;
+  try{res=await _meResolve(raw);}
+  catch(e){host.innerHTML=_mpWrap(_meEntryHtml('مشكلة في الاتصال — اتأكد من النت وجرّب تاني'));return;}
+  if(!res){host.innerHTML=_mpWrap(_meEntryHtml('الرقم أو الكود ده غير موجود'));return;}
+  if(res.type==='status'){
+    host.innerHTML=_mpWrap(_statusCardHtml(res.info,false)+'<button type="button" onclick="meLogout()" style="width:100%;padding:11px;border:none;border-radius:10px;background:#fff;color:#1a56db;font-weight:800;cursor:pointer">رجوع</button>');
+    return;
+  }
+  await _meShow(res.code,res.tok,false);
+}
+/* مسح QR بالكاميرا مرة واحدة (لكارت مطبوع أو جهاز تاني — مش لشاشة نفس الموبايل) */
+let _so={stream:null,tm:0};
+function qrScanOnceClose(){
+  clearTimeout(_so.tm);
+  if(_so.stream){_so.stream.getTracks().forEach(function(t){t.stop();});_so.stream=null;}
+  let ov=document.getElementById('qrScanOnceOv');if(ov)ov.remove();
+}
+function qrScanOnce(onData){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){alert('الكاميرا مش مدعومة في المتصفح ده');return;}
+  qrScanOnceClose();
+  let ov=document.createElement('div');
+  ov.id='qrScanOnceOv';
+  ov.style.cssText='position:fixed;inset:0;z-index:7600;background:#000;display:flex;flex-direction:column;direction:rtl';
+  ov.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;color:#fff"><b>📷 وجّه الكاميرا على الـ QR</b><button type="button" onclick="qrScanOnceClose()" style="padding:6px 12px;border:none;border-radius:8px;background:#fff;font-weight:700;cursor:pointer">إغلاق ✕</button></div>'
+    +'<div style="position:relative;flex:1;min-height:0;overflow:hidden"><video id="qrOnceVid" playsinline muted style="width:100%;height:100%;object-fit:cover"></video>'
+    +'<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none"><div style="width:62%;max-width:300px;aspect-ratio:1;border:3px solid rgba(255,255,255,.9);border-radius:16px;box-shadow:0 0 0 999px rgba(0,0,0,.35)"></div></div></div>'
+    +'<div id="qrOnceMsg" style="padding:16px;text-align:center;color:#fff;font-weight:700;font-size:14px;min-height:54px"></div>';
+  document.body.appendChild(ov);
+  let msg=function(t){let e=document.getElementById('qrOnceMsg');if(e)e.textContent=t;};
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false}).then(function(stream){
+    let v=document.getElementById('qrOnceVid');
+    if(!v){stream.getTracks().forEach(function(t){t.stop();});return;}
+    _so.stream=stream;v.srcObject=stream;
+    let p=v.play();if(p&&p.catch)p.catch(function(){});
+    let cv=document.createElement('canvas');
+    let loop=function(){
+      if(!_so.stream)return;
+      try{
+        if(v.readyState>=2&&v.videoWidth){
+          let w=Math.min(520,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);
+          cv.width=w;cv.height=h;
+          let cx=cv.getContext('2d',{willReadFrequently:true});
+          cx.drawImage(v,0,0,w,h);
+          let r=jsQR(cx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:'dontInvert'});
+          if(r&&r.data){
+            let done=onData(r.data);
+            if(done===true){qrScanOnceClose();return;}
+            msg('QR ده مش تبع النظام');
+          }
+        }
+      }catch(e){}
+      _so.tm=setTimeout(loop,150);
+    };
+    loop();
+  }).catch(function(){msg('مقدرتش أفتح الكاميرا — اسمح للمتصفح باستخدام الكاميرا');});
+}
+function meScan(){
+  qrScanOnce(function(data){
+    let p=_mpParseLogin(data);
+    if(!p)return false;
+    _meShow(p.code,p.tok,false);
+    return true;
+  });
+}
+// متابعة الطلب في صفحة التسجيل: نفس الصفحة الكاملة بعد الموافقة، وتقبل رقم الطلب أو كود الدخول
+if(typeof regDoTrack==='function'){
+  regDoTrack=async function(){
+    let raw=(document.getElementById('regTrackInput').value||'').trim();
+    let err=document.getElementById('regTrackErr');
+    let step2=document.getElementById('regStep2');
+    let back='<button onclick="regResetToStart()" style="width:100%;margin-top:6px;padding:11px;background:#047857;color:#fff;border:none;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer">رجوع</button>';
+    let res=null;
+    try{res=await _meResolve(raw);}
+    catch(e){err.style.display='block';err.textContent='مشكلة في الاتصال — اتأكد من النت وجرّب تاني';return;}
+    if(!res){err.style.display='block';err.textContent='الرقم أو الكود ده غير موجود — لو سجّلت من فترة، تواصل مع مسئول الخدمة';return;}
+    err.style.display='none';
+    if(res.type==='status'){step2.innerHTML=_statusCardHtml(res.info,true)+back;return;}
+    let mp=null;
+    try{mp=await _mpFetch(res.code,res.tok);}
+    catch(e){err.style.display='block';err.textContent='مشكلة في الاتصال — اتأكد من النت وجرّب تاني';return;}
+    if(!mp){err.style.display='block';err.textContent='الكود ده غير صحيح أو اتغيّر';return;}
+    _mpRemember(res.code,res.tok);
+    let head=res.req?'<div style="text-align:center;font-weight:800;font-size:14px;color:#047857;margin-bottom:10px">✅ تم تفعيلك! خادمك المسئول: '+_qe(res.req.servantName||'خادمك')+'</div>':'';
+    step2.innerHTML=head+_memberPageHtml(mp.info,res.code,res.tok,mp.basic,true)+back;
+  };
+}
+if(typeof showRegTrack==='function'){
+  const _origShowRegTrack=showRegTrack;
+  showRegTrack=function(){
+    _origShowRegTrack();
+    let i=document.getElementById('regTrackInput');
+    if(i){i.placeholder='R-XXXXXXXX أو M001-XXXXXXXX';i.style.textTransform='uppercase';}
+    let t=document.querySelector('#regStep2 div div:nth-child(2)');
+    if(t)t.textContent='اكتب رقم طلبك أو كود الدخول بتاعك';
+  };
+}
+
+/* ---------- ربط الصفحة الرئيسية بالتابات ---------- */
+const _origBuildUI_home=buildUI;
+buildUI=function(){
+  _origBuildUI_home();
+  let bar=document.getElementById('tabsBar');
+  if(!bar)return;
+  let btn=document.createElement('button');
+  btn.textContent='🏠 الرئيسية';
+  btn.setAttribute('onclick',"switchTab('home',this)");
+  bar.insertBefore(btn,bar.firstChild);
+  switchTab('home',btn);
+};
+const _origRenderCurrentPage_home=renderCurrentPage;
+renderCurrentPage=function(){
+  if(currentTab==='home'){
+    let area=document.getElementById('pagesArea');
+    if(area)renderHomePage(area);
+    return;
+  }
+  return _origRenderCurrentPage_home();
+};
+
+/* بعد ما الخادم يضيف عضو جديد: نعرض له الـ QR وكود الدخول عشان يسلّمهم للمخدوم */
+if(typeof confirmAddMember==='function'){
+  const _origConfirmAddMember=confirmAddMember;
+  confirmAddMember=async function(){
+    let before=new Set((DB.members||[]).map(function(m){return m.code;}));
+    await _origConfirmAddMember.apply(this,arguments);
+    let added=(DB.members||[]).filter(function(m){return !before.has(m.code);});
+    if(added.length===1&&added[0].qrToken)qrOpen(added[0].code,true);
+  };
 }
 
 </script>
