@@ -2197,7 +2197,7 @@ window.addEventListener('load',async()=>{
   updateOfflineBanner();
   try{
     document.getElementById('loadingMsg').textContent='جاري التحميل...';
-    if((typeof isQrMode==='function'&&isQrMode())||(typeof isRegMode==='function'&&isRegMode())){
+    if((typeof isQrMode==='function'&&isQrMode())||(typeof isRegMode==='function'&&isRegMode())||(typeof isPwaMode==='function'&&isPwaMode())){
       // صفحات عامة (تسجيل / متابعة طلب / QR شخصي): مش بتحمّل الداتا — بتكلّم دوال محدودة في Supabase
       window.__PUBLIC_ONLY=true;
       DB=fixDB(JSON.parse(JSON.stringify(DEF)));
@@ -2210,6 +2210,9 @@ window.addEventListener('load',async()=>{
   }finally{
     hideLoading();
     // وضع التسجيل الذاتي: لو الرابط فيه #register نعرض شاشة التسجيل بدل الدخول
+    if(typeof isPwaMode==='function'&&isPwaMode()){
+      if(typeof showPwaCheck==='function'){showPwaCheck();return;}
+    }
     if(typeof isQrMode==='function'&&isQrMode()){
       if(typeof showQrScreen==='function'){showQrScreen();return;}
     }
@@ -5944,9 +5947,231 @@ qrInjectScanBtn();
 // تسجيل الـ service worker (PWA) — شغال بس على HTTPS ولو sw.js مرفوع جنب الملف
 try{
   if('serviceWorker' in navigator&&location.protocol==='https:'){
-    window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});
+    window.addEventListener('load',function(){try{navigator.serviceWorker.register('sw.js').catch(function(){});}catch(e){}});
   }
 }catch(e){}
+
+/* ============================================================
+   فحص التثبيت كتطبيق (PWA) — افتح الرابط بعلامة  #pwa  وهتشوف ليه التثبيت مش شغّال
+   + زرار "تثبيت التطبيق" لما المتصفح يعلن إنه قابل للتثبيت
+   ============================================================ */
+/* ---------- زرار "تثبيت التطبيق" (فوق على الشمال) ----------
+   بيظهر لما المتصفح يعلن إن التطبيق قابل للتثبيت (أو آيفون/سفاري مش مثبّت)،
+   وبيختفي لما يتثبّت أو لما التطبيق يتفتح كتطبيق، وبيرجع لو اتشال. */
+function _pwaIsStandalone(){
+  try{
+    if(navigator.standalone===true)return true;
+    if(window.matchMedia){
+      return window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: window-controls-overlay)').matches||window.matchMedia('(display-mode: fullscreen)').matches;
+    }
+  }catch(e){}
+  return false;
+}
+function _pwaIsIOS(){
+  let ua=navigator.userAgent||'';
+  return /iphone|ipad|ipod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+}
+function _pwaShouldShow(){
+  if(window.__PUBLIC_ONLY)return false;      // الصفحات العامة (تسجيل / QR / فحص) مفيهاش الزرار
+  if(_pwaIsStandalone())return false;         // التطبيق مفتوح كتطبيق مثبّت
+  if(window.__bip)return true;                // المتصفح أعلن إنه قابل للتثبيت (يعني مش مثبّت)
+  return _pwaIsIOS();                         // آيفون: مفيش حدث، بنعرض الزرار مع التعليمات
+}
+function _pwaBuildBtn(id,label,css){
+  let b=document.createElement('button');
+  b.id=id;b.type='button';b.textContent=label;
+  b.title='تثبيت التطبيق على الجهاز';
+  b.style.cssText=css;
+  b.onclick=pwaInstallClick;
+  return b;
+}
+function _pwaBtnUpdate(){
+  let show=_pwaShouldShow();
+  let main=document.getElementById('mainWrap');
+  let inMain=!!main&&!main.classList.contains('hidden');
+  // 1) جوه الشريط العلوي بعد تسجيل الدخول (أقصى الشمال)
+  let tr=document.querySelector('.topbar-right');
+  let top=document.getElementById('pwaBtnTop');
+  if(show&&inMain&&tr){
+    if(!top){
+      top=_pwaBuildBtn('pwaBtnTop','📲 تثبيت','background:#fff;color:#1a56db;border:none;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap');
+      tr.appendChild(top);
+    }
+    top.style.display='';
+  }else if(top){top.style.display='none';}
+  // 2) عايم فوق الشمال في شاشة كود الدخول وتسجيل الدخول
+  let fl=document.getElementById('pwaBtnFloat');
+  if(show&&!inMain){
+    if(!fl){
+      fl=_pwaBuildBtn('pwaBtnFloat','📲 تثبيت التطبيق','position:fixed;top:10px;left:10px;z-index:5200;background:#fff;color:#1a56db;border:none;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:800;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)');
+      document.body.appendChild(fl);
+    }
+    fl.style.display='';
+  }else if(fl){fl.style.display='none';}
+}
+function _pwaShowHelp(){
+  let ov=document.getElementById('pwaHelp');if(ov)ov.remove();
+  ov=document.createElement('div');
+  ov.id='pwaHelp';
+  ov.style.cssText='position:fixed;inset:0;z-index:7500;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px;direction:rtl';
+  ov.onclick=function(e){if(e.target===ov)ov.remove();};
+  ov.innerHTML='<div style="background:#fff;border-radius:16px;padding:22px 20px;max-width:360px;width:100%;line-height:1.9;font-size:14px;color:#111827">'
+    +'<div style="font-weight:800;font-size:16px;margin-bottom:8px">📲 تثبيت التطبيق على الآيفون</div>'
+    +'<div>1) افتح الرابط من <b>Safari</b> (مش من واتساب ولا Chrome).</div>'
+    +'<div>2) اضغط زرار المشاركة <b>⬆️</b> اللي تحت.</div>'
+    +'<div>3) اختار <b>«إضافة إلى الشاشة الرئيسية»</b>.</div>'
+    +'<button type="button" onclick="document.getElementById(\'pwaHelp\').remove()" style="margin-top:12px;width:100%;padding:11px;border:none;border-radius:10px;background:#1a56db;color:#fff;font-weight:800;font-size:14px;cursor:pointer">تمام</button>'
+    +'</div>';
+  document.body.appendChild(ov);
+}
+async function pwaInstall(){
+  let e=window.__bip;if(!e)return;
+  try{e.prompt();await e.userChoice;}catch(x){}
+  window.__bip=null;
+  _pwaBtnUpdate();
+}
+function pwaInstallClick(){
+  if(window.__bip){pwaInstall();return;}
+  _pwaShowHelp();
+}
+window.addEventListener('beforeinstallprompt',function(e){
+  e.preventDefault();
+  window.__bip=e;
+  try{localStorage.removeItem('pwa_installed');}catch(x){}
+  _pwaBtnUpdate();
+});
+window.addEventListener('appinstalled',function(){
+  window.__bip=null;
+  try{localStorage.setItem('pwa_installed','1');}catch(x){}
+  _pwaBtnUpdate();
+});
+try{
+  if(window.matchMedia){
+    let mq=window.matchMedia('(display-mode: standalone)');
+    if(mq.addEventListener)mq.addEventListener('change',_pwaBtnUpdate);
+  }
+}catch(e){}
+// بنراجع الزرار كل ثانية ونص عشان يتبدّل مكانه لما المستخدم يسجّل دخول أو يخرج
+setInterval(_pwaBtnUpdate,1500);
+_pwaBtnUpdate();
+
+function isPwaMode(){
+  try{return /^#pwa/.test(location.hash||'');}catch(e){return false;}
+}
+function _pwaImgSize(url){
+  return new Promise(function(res){
+    let im=new Image(),done=false;
+    let fin=function(v){if(!done){done=true;res(v);}};
+    im.onload=function(){fin({w:im.naturalWidth,h:im.naturalHeight});};
+    im.onerror=function(){fin(null);};
+    setTimeout(function(){fin(null);},4000);
+    im.src=url;
+  });
+}
+async function showPwaCheck(){
+  let g=document.getElementById('gateScreen');if(g)g.style.display='none';
+  let ls=document.getElementById('loginScreen');if(ls)ls.classList.add('hidden');
+  let host=document.getElementById('pwaScreen');
+  if(!host){
+    host=document.createElement('div');
+    host.id='pwaScreen';
+    host.style.cssText='position:fixed;inset:0;z-index:6500;background:#f3f4f6;overflow:auto;padding:16px;direction:rtl;font-family:Tahoma,Arial,sans-serif';
+    document.body.appendChild(host);
+  }
+  host.innerHTML='<div style="text-align:center;padding:30px;color:#6b7280">جاري الفحص...</div>';
+  let rows=[];
+  let add=function(ok,title,detail){rows.push({ok:ok,title:title,detail:detail||''});};
+  let ua=navigator.userAgent||'';
+  let isIOS=/iphone|ipad|ipod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  let inApp=/FBAN|FBAV|Instagram|WhatsApp|Line\/|Snapchat|Telegram|MicroMessenger|; wv\)/i.test(ua);
+  let standalone=false;
+  try{standalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;}catch(e){}
+
+  add(location.protocol==='https:'||location.hostname==='localhost','العنوان https',location.href.split('#')[0]);
+  add(window.top===window.self,'الصفحة مفتوحة مباشرة مش جوه إطار (iframe)','لو العنوان بيتحوّل من موقع تاني بشكل مخفي (إخفاء الرابط)، التثبيت مش بيشتغل');
+  add(!inApp,'مفتوحة من متصفح عادي مش من جوه تطبيق (واتساب/فيسبوك/تيليجرام)','افتح الرابط من Chrome أو Safari مباشرة');
+  add(true,standalone?'التطبيق مفتوح كتطبيق مثبّت دلوقتي ✓':'مفتوح في المتصفح (مش مثبّت)','');
+
+  let link=document.querySelector('link[rel="manifest"]');
+  add(!!link,'رابط manifest موجود في الصفحة',link?link.href:'مفيش سطر rel="manifest" في الصفحة — اتأكد إنك رفعت النسخة الأحدث من الملف');
+  let mf=null,mfUrl=link&&link.href;
+  if(link){
+    try{
+      let r=await fetch(mfUrl,{cache:'no-store'});
+      let ct=r.headers.get('content-type')||'';
+      add(r.ok,'ملف manifest.webmanifest بيتحمّل (حالة '+r.status+')',r.ok?ct:'الملف مش مرفوع أو في مكان غلط — لازم يكون جنب الصفحة في نفس المجلد');
+      if(r.ok){
+        let txt=await r.text();
+        try{mf=JSON.parse(txt);add(true,'محتوى manifest سليم','');}
+        catch(e){add(false,'محتوى manifest مش JSON سليم','غالباً السيرفر رجّع صفحة تانية (404) بدل الملف');}
+      }
+    }catch(e){add(false,'ملف manifest مش بيتحمّل',String(e&&e.message||e));}
+  }
+  if(mf){
+    add(!!(mf.name||mf.short_name),'اسم التطبيق موجود',String(mf.name||mf.short_name||''));
+    add(['standalone','fullscreen','minimal-ui'].indexOf(mf.display)>=0,'display = '+mf.display,'لازم يكون standalone أو fullscreen أو minimal-ui');
+    let su=null,scope=null;
+    try{su=new URL(mf.start_url||'./',mfUrl);scope=new URL(mf.scope||'./',mfUrl);}catch(e){}
+    if(su){
+      try{
+        let r=await fetch(su.href,{cache:'no-store'});
+        add(r.ok,'صفحة البداية (start_url) بتتفتح (حالة '+r.status+')',su.href+(r.ok?'':' — لو الملف الرئيسي مش اسمه index.html، ده السبب'));
+      }catch(e){add(false,'صفحة البداية (start_url) مش بتتحمّل',su.href);}
+      add(scope?su.href.indexOf(scope.href)===0:false,'صفحة البداية جوه نطاق التطبيق (scope)',scope?scope.href:'');
+    }
+    let icons=Array.isArray(mf.icons)?mf.icons:[];
+    let has192=false,has512=false;
+    for(let i=0;i<icons.length;i++){
+      let ic=icons[i],u=null;
+      try{u=new URL(ic.src,mfUrl).href;}catch(e){}
+      let st='؟',ctp='';
+      if(u){try{let r=await fetch(u,{cache:'no-store'});st=r.status;ctp=r.headers.get('content-type')||'';}catch(e){st='فشل';}}
+      let sz=u?await _pwaImgSize(u):null;
+      let good=(st===200)&&!!sz;
+      let want=String(ic.sizes||'').split('x')[0];
+      if(good&&sz.w===sz.h&&String(sz.w)===want&&(!ic.purpose||String(ic.purpose).indexOf('any')>=0)){
+        if(sz.w>=192)has192=true;
+        if(sz.w>=512)has512=true;
+      }
+      add(good,'أيقونة '+_qe(ic.src)+' (حالة '+st+')',good?('الحجم الفعلي '+sz.w+'×'+sz.h+(ctp?' — '+ctp:'')):'الأيقونة مش مرفوعة أو مش صورة سليمة');
+    }
+    add(has192&&has512,'فيه أيقونة 192 وأيقونة 512 بكلمة any','Chrome بيطلب الاتنين عشان يعرض خيار التثبيت');
+  }
+  if(!('serviceWorker' in navigator)){
+    add(false,'المتصفح بيدعم service worker','المتصفح ده مش بيدعمه (أو الصفحة مش على https)');
+  }else{
+    try{
+      let reg=await navigator.serviceWorker.getRegistration();
+      let sst=reg?(reg.active?'active':reg.installing?'installing':reg.waiting?'waiting':'مسجّل'):'';
+      add(!!reg,'service worker مسجّل',reg?('الحالة: '+sst):'مش مسجّل — اعمل تحديث للصفحة مرة وارجع افتح الفحص');
+    }catch(e){add(false,'service worker مسجّل',String(e&&e.message||e));}
+    try{
+      let r=await fetch('sw.js',{cache:'no-store'});
+      let ct=r.headers.get('content-type')||'';
+      add(r.ok&&/javascript/i.test(ct),'ملف sw.js بيتحمّل ونوعه صح (حالة '+r.status+')',ct||'');
+    }catch(e){add(false,'ملف sw.js مش بيتحمّل','');}
+  }
+  let canInstall=!!window.__bip;
+  if(isIOS){
+    add(true,'آيفون: مفيش زرار تثبيت تلقائي','من Safari بس: زرار المشاركة ← «إضافة إلى الشاشة الرئيسية» (مش من Chrome ولا من جوه واتساب)');
+  }else{
+    add(canInstall,'المتصفح أعلن إن التطبيق قابل للتثبيت',canInstall?'ممتاز — اضغط زرار التثبيت تحت':'لسه ما أعلنش. استنى ثواني واعمل تحديث، أو يكون متثبّت قبل كده، أو في شرط من فوق مش متحقق');
+  }
+  let bad=rows.filter(function(r){return !r.ok;}).length;
+  host.innerHTML='<div style="max-width:620px;margin:0 auto">'
+    +'<div style="background:#fff;border-radius:14px;padding:16px;box-shadow:0 2px 10px rgba(0,0,0,.08)">'
+    +'<div style="font-weight:800;font-size:16px;margin-bottom:4px">📲 فحص تثبيت التطبيق</div>'
+    +'<div style="font-size:12px;color:'+(bad?'#b91c1c':'#047857')+';font-weight:700;margin-bottom:10px">'+(bad?('فيه '+bad+' حاجة محتاجة تتصلّح (الأحمر تحت)'):'كل الفحوصات سليمة')+'</div>'
+    +rows.map(function(r){
+        return '<div style="display:flex;gap:8px;padding:8px 0;border-top:1px solid #f1f5f9">'
+          +'<div style="font-size:16px">'+(r.ok?'✅':'❌')+'</div>'
+          +'<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;color:'+(r.ok?'#111827':'#b91c1c')+'">'+_qe(r.title)+'</div>'
+          +(r.detail?'<div dir="auto" style="font-size:11px;color:#6b7280;word-break:break-all;margin-top:2px">'+_qe(r.detail)+'</div>':'')+'</div></div>';
+      }).join('')
+    +(canInstall?'<button onclick="pwaInstall()" style="margin-top:12px;width:100%;padding:12px;border:none;border-radius:10px;background:#1a56db;color:#fff;font-size:14px;font-weight:800;cursor:pointer">📲 تثبيت التطبيق</button>':'')
+    +'<div style="margin-top:10px;font-size:10px;color:#9ca3af;word-break:break-all">'+_qe(ua)+'</div>'
+    +'</div></div>';
+}
 
 </script>
 
