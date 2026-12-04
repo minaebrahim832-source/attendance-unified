@@ -6877,6 +6877,207 @@ function reopenGroup(groupId,servantName){
     });
 }
 
+/* ============================================================
+   التقارير: اختيار أي تاريخ للتقرير اليومي + فترة (من - إلى) للشهري + طباعة منهم
+   ============================================================ */
+let _rpt={date:null,from:null,to:null};
+function _rptFmt(d){return d?String(d).replace(/-/g,'/'):'';}
+function _rptCodes(){
+  // نطاق المستخدم بالكامل (حتى غير النشطين) عشان التواريخ القديمة تفضل كاملة
+  let src=(typeof getScopedMembers==='function')?getScopedMembers():getMyMembers();
+  let map={};
+  (src||[]).forEach(function(m){map[m.code]=m;});
+  return map;
+}
+function _rptAllDates(codes){
+  let s={};
+  (DB.records||[]).forEach(function(r){if(r&&codes[r.code])s[r.date]=1;});
+  return Object.keys(s).sort();
+}
+function _rptGroup(r,codes){
+  let gid=r.groupId||(codes[r.code]&&codes[r.code].groupId)||'';
+  let g=gid&&typeof getGroupName==='function'?getGroupName(gid):'';
+  return g||'';
+}
+// سجلات يوم معيّن (ولو النهارده بنضيف الحاضرين اللي لسه مقفلوش مجموعاتهم)
+function _rptDayRecs(date,codes){
+  let recs=(DB.records||[]).filter(function(r){return r.date===date&&codes[r.code];}).slice();
+  if(date===todayKey()&&DB.todayAtt){
+    let have={};recs.forEach(function(r){have[r.code]=1;});
+    Object.keys(DB.todayAtt).forEach(function(code){
+      let m=codes[code];
+      if(!m||have[code])return;
+      recs.push({code:code,name:m.name,groupId:m.groupId||'',status:'حاضر',date:date,time:(DB.todayAtt[code]||{}).time||'',live:true});
+    });
+  }
+  recs.sort(function(a,b){return String(a.name||'').localeCompare(String(b.name||''),'ar');});
+  return recs;
+}
+function rptSetDate(v){
+  if(!v)return;
+  if(v>todayKey())v=todayKey();
+  _rpt.date=v;
+  switchRptTab('rpt_today');
+}
+function rptStep(dir){
+  let codes=_rptCodes(),dates=_rptAllDates(codes),cur=_rpt.date||todayKey(),pick=null;
+  if(dir<0){for(let i=dates.length-1;i>=0;i--){if(dates[i]<cur){pick=dates[i];break;}}}
+  else{for(let i=0;i<dates.length;i++){if(dates[i]>cur){pick=dates[i];break;}}}
+  if(!pick){toast(dir<0?'مفيش أيام أقدم فيها سجلات':'مفيش أيام أحدث فيها سجلات','info');return;}
+  rptSetDate(pick);
+}
+renderRptToday=function(container){
+  let tk=todayKey();
+  if(!_rpt.date)_rpt.date=tk;
+  let date=_rpt.date;
+  let codes=_rptCodes();
+  let recs=_rptDayRecs(date,codes);
+  let pr=recs.filter(function(r){return r.status==='حاضر';}).length;
+  let ab=recs.filter(function(r){return r.status==='غائب';}).length;
+  let recent=_rptAllDates(codes).slice(-8).reverse();
+  let chips=recent.map(function(d){
+    return '<button type="button" class="btn '+(d===date?'bp':'bw')+'" style="font-size:11px;padding:3px 9px" onclick="rptSetDate(\''+d+'\')">'+_rptFmt(d).slice(5)+'</button>';
+  }).join('');
+  container.innerHTML=
+    '<div class="card" style="margin-bottom:10px">'
+    +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'
+      +'<button type="button" class="btn bw" style="font-size:12px" onclick="rptStep(-1)" title="اليوم اللي قبله">›</button>'
+      +'<input type="date" id="rptDate" value="'+date+'" max="'+tk+'" onchange="rptSetDate(this.value)" style="padding:7px 10px;border:1.5px solid var(--bd);border-radius:8px;font-size:13px">'
+      +'<button type="button" class="btn bw" style="font-size:12px" onclick="rptStep(1)" title="اليوم اللي بعده">‹</button>'
+      +(date!==tk?'<button type="button" class="btn bo" style="font-size:11px" onclick="rptSetDate(\''+tk+'\')">النهارده</button>':'')
+    +'</div>'
+    +(chips?'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px"><span style="font-size:11px;color:var(--txm);align-self:center">آخر الأيام:</span>'+chips+'</div>':'')
+    +'</div>'
+    +'<div class="stats-row" style="margin-bottom:12px">'
+      +'<div class="stat-box"><div class="stat-val">'+(pr+ab)+'</div><div class="stat-lbl">إجمالي</div></div>'
+      +'<div class="stat-box"><div class="stat-val" style="color:var(--g)">'+pr+'</div><div class="stat-lbl">حاضر</div></div>'
+      +'<div class="stat-box"><div class="stat-val" style="color:var(--r)">'+ab+'</div><div class="stat-lbl">غائب</div></div>'
+      +'<div class="stat-box"><div class="stat-val">'+(pr+ab?Math.round(pr/(pr+ab)*100):0)+'%</div><div class="stat-lbl">نسبة الحضور</div></div>'
+    +'</div>'
+    +'<div class="card"><div class="card-title">📋 سجل '+_rptFmt(date)+'</div>'
+    +(recs.length?'<div class="tbl-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>المجموعة</th><th>الحالة</th><th>الوقت</th></tr></thead><tbody>'
+      +recs.map(function(r){
+        return '<tr><td>'+_qe(r.code)+'</td><td style="font-weight:700">'+_qe(r.name)+'</td><td>'+_qe(_rptGroup(r,codes))+'</td>'
+          +'<td><span class="tag '+(r.status==='حاضر'?'tag-g':'tag-r')+'">'+_qe(r.status)+'</span>'+(r.live?' <span style="font-size:10px;color:var(--txm)">(لسه مفتوح)</span>':'')+(r.unclosed?' <span style="font-size:10px;color:#b45309">(لم يُغلق)</span>':'')+'</td>'
+          +'<td>'+_qe(r.time||'—')+'</td></tr>';
+      }).join('')+'</tbody></table></div>'
+      :'<div style="text-align:center;color:var(--txm);padding:20px">لا يوجد سجلات لهذا اليوم</div>')
+    +'</div>';
+};
+printToday=function(mode){
+  let date=_rpt.date||todayKey();
+  let codes=_rptCodes();
+  let recs=_rptDayRecs(date,codes);
+  let title;
+  if(mode==='present'){recs=recs.filter(function(r){return r.status==='حاضر';});title='الحاضرون';}
+  else if(mode==='absent'){recs=recs.filter(function(r){return r.status==='غائب';});title='الغائبون';}
+  else title='حضور وغياب';
+  title+=' — '+_rptFmt(date);
+  let pr=recs.filter(function(r){return r.status==='حاضر';}).length,ab=recs.filter(function(r){return r.status==='غائب';}).length;
+  let body='<div style="text-align:center;margin-bottom:10px"><span class="stat">الإجمالي: <b>'+recs.length+'</b></span>'
+    +(mode!=='absent'?'<span class="stat">حاضر: <b style="color:#059669">'+pr+'</b></span>':'')
+    +(mode!=='present'?'<span class="stat">غائب: <b style="color:#dc2626">'+ab+'</b></span>':'')+'</div>'
+    +'<table><thead><tr><th>الكود</th><th>الاسم</th><th>المجموعة</th><th>الحالة</th><th>الوقت</th></tr></thead><tbody>'
+    +(recs.length?recs.map(function(r){return '<tr><td>'+_qe(r.code)+'</td><td>'+_qe(r.name)+'</td><td>'+_qe(_rptGroup(r,codes))+'</td><td class="'+(r.status==='حاضر'?'present':'absent')+'">'+_qe(r.status)+'</td><td>'+_qe(r.time||'—')+'</td></tr>';}).join(''):'<tr><td colspan="5" style="text-align:center">لا يوجد</td></tr>')
+    +'</tbody></table>';
+  _printHTML(title,body);
+};
+
+/* ----- تقرير فترة (من - إلى) ----- */
+function _rptRangeInit(){
+  if(_rpt.from&&_rpt.to)return;
+  let now=new Date();
+  _rpt.from=fmtDateKey(new Date(now.getFullYear(),now.getMonth(),1));
+  _rpt.to=todayKey();
+}
+function rptPreset(kind){
+  let now=new Date();
+  if(kind==='cur'){_rpt.from=fmtDateKey(new Date(now.getFullYear(),now.getMonth(),1));_rpt.to=todayKey();}
+  else if(kind==='prev'){_rpt.from=fmtDateKey(new Date(now.getFullYear(),now.getMonth()-1,1));_rpt.to=fmtDateKey(new Date(now.getFullYear(),now.getMonth(),0));}
+  else if(kind==='30'){_rpt.from=fmtDateKey(new Date(now.getFullYear(),now.getMonth(),now.getDate()-29));_rpt.to=todayKey();}
+  else if(kind==='year'){_rpt.from=fmtDateKey(new Date(now.getFullYear(),0,1));_rpt.to=todayKey();}
+  switchRptTab('rpt_monthly');
+}
+function rptSetRange(){
+  let f=(document.getElementById('rptFrom')||{}).value,t=(document.getElementById('rptTo')||{}).value;
+  if(!f||!t)return;
+  if(f>t){let x=f;f=t;t=x;}
+  if(t>todayKey())t=todayKey();
+  _rpt.from=f;_rpt.to=t;
+  switchRptTab('rpt_monthly');
+}
+function rptOpenDay(d){_rpt.date=d;switchRptTab('rpt_today');}
+function _rptRangeData(){
+  _rptRangeInit();
+  let codes=_rptCodes();
+  let recs=(DB.records||[]).filter(function(r){return r.date>=_rpt.from&&r.date<=_rpt.to&&codes[r.code];});
+  let days=[],dayMap={};
+  recs.forEach(function(r){
+    let d=dayMap[r.date];
+    if(!d){d=dayMap[r.date]={date:r.date,p:0,a:0};days.push(d);}
+    if(r.status==='حاضر')d.p++;else if(r.status==='غائب')d.a++;
+  });
+  days.sort(function(x,y){return x.date<y.date?-1:1;});
+  let mem={};
+  recs.forEach(function(r){
+    let m=mem[r.code]||(mem[r.code]={code:r.code,name:r.name,p:0,a:0});
+    if(r.status==='حاضر')m.p++;else if(r.status==='غائب')m.a++;
+  });
+  let members=Object.keys(mem).map(function(k){return mem[k];}).sort(function(x,y){return String(x.name||'').localeCompare(String(y.name||''),'ar');});
+  let P=0,A=0;days.forEach(function(d){P+=d.p;A+=d.a;});
+  return {days:days,members:members,P:P,A:A};
+}
+renderRptMonthly=function(container){
+  let r=_rptRangeData();
+  let rate=(r.P+r.A)?Math.round(r.P/(r.P+r.A)*100):0;
+  container.innerHTML=
+    '<div class="card" style="margin-bottom:10px">'
+    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+      +'<label style="font-size:12px;font-weight:700">من</label><input type="date" id="rptFrom" value="'+_rpt.from+'" max="'+todayKey()+'" onchange="rptSetRange()" style="padding:7px 10px;border:1.5px solid var(--bd);border-radius:8px;font-size:13px">'
+      +'<label style="font-size:12px;font-weight:700">إلى</label><input type="date" id="rptTo" value="'+_rpt.to+'" max="'+todayKey()+'" onchange="rptSetRange()" style="padding:7px 10px;border:1.5px solid var(--bd);border-radius:8px;font-size:13px">'
+    +'</div>'
+    +'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">'
+      +'<button type="button" class="btn bw" style="font-size:11px" onclick="rptPreset(\'cur\')">الشهر الحالي</button>'
+      +'<button type="button" class="btn bw" style="font-size:11px" onclick="rptPreset(\'prev\')">الشهر اللي فات</button>'
+      +'<button type="button" class="btn bw" style="font-size:11px" onclick="rptPreset(\'30\')">آخر 30 يوم</button>'
+      +'<button type="button" class="btn bw" style="font-size:11px" onclick="rptPreset(\'year\')">السنة دي</button>'
+    +'</div></div>'
+    +'<div class="stats-row" style="margin-bottom:12px">'
+      +'<div class="stat-box"><div class="stat-val">'+r.days.length+'</div><div class="stat-lbl">أيام</div></div>'
+      +'<div class="stat-box"><div class="stat-val" style="color:var(--g)">'+r.P+'</div><div class="stat-lbl">حضور</div></div>'
+      +'<div class="stat-box"><div class="stat-val" style="color:var(--r)">'+r.A+'</div><div class="stat-lbl">غياب</div></div>'
+      +'<div class="stat-box"><div class="stat-val">'+rate+'%</div><div class="stat-lbl">النسبة</div></div>'
+    +'</div>'
+    +'<div class="card" style="margin-bottom:10px"><div class="card-title">📅 حسب الأيام ('+_rptFmt(_rpt.from)+' ← '+_rptFmt(_rpt.to)+')</div>'
+    +(r.days.length?'<div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>حاضر</th><th>غائب</th><th>%</th></tr></thead><tbody>'
+      +r.days.map(function(d){
+        return '<tr style="cursor:pointer" onclick="rptOpenDay(\''+d.date+'\')" title="افتح تقرير اليوم ده"><td>'+_qe(_rptFmt(d.date))+' ↗</td><td style="color:var(--g);font-weight:700">'+d.p+'</td><td style="color:var(--r)">'+d.a+'</td><td>'+(d.p+d.a?Math.round(d.p/(d.p+d.a)*100):0)+'%</td></tr>';
+      }).join('')+'</tbody></table></div>'
+      :'<div style="text-align:center;color:var(--txm);padding:20px">لا يوجد سجلات في الفترة دي</div>')
+    +'</div>'
+    +'<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div class="card-title" style="margin-bottom:0">👥 حسب العضو</div>'
+    +(r.members.length?'<button type="button" class="btn bp noprint" style="font-size:11px" onclick="printMembersRange()">🖨 طباعة حسب العضو</button>':'')+'</div>'
+    +(r.members.length?'<div class="tbl-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>حاضر</th><th>غائب</th><th>%</th></tr></thead><tbody>'
+      +r.members.map(function(m){return '<tr><td>'+_qe(m.code)+'</td><td style="font-weight:700">'+_qe(m.name)+'</td><td style="color:var(--g);font-weight:700">'+m.p+'</td><td style="color:var(--r)">'+m.a+'</td><td>'+(m.p+m.a?Math.round(m.p/(m.p+m.a)*100):0)+'%</td></tr>';}).join('')+'</tbody></table></div>'
+      :'<div style="text-align:center;color:var(--txm);padding:20px">لا يوجد</div>')
+    +'</div>';
+};
+printMonthly=function(){
+  let r=_rptRangeData();
+  let body='<div style="text-align:center;margin-bottom:10px"><span class="stat">أيام: <b>'+r.days.length+'</b></span><span class="stat">حضور: <b style="color:#059669">'+r.P+'</b></span><span class="stat">غياب: <b style="color:#dc2626">'+r.A+'</b></span></div>'
+    +'<table><thead><tr><th>التاريخ</th><th>حاضر</th><th>غائب</th><th>%</th></tr></thead><tbody>'
+    +(r.days.length?r.days.map(function(d){return '<tr><td>'+_qe(_rptFmt(d.date))+'</td><td class="present">'+d.p+'</td><td class="absent">'+d.a+'</td><td>'+(d.p+d.a?Math.round(d.p/(d.p+d.a)*100):0)+'%</td></tr>';}).join(''):'<tr><td colspan="4" style="text-align:center">لا يوجد</td></tr>')
+    +'</tbody></table>';
+  _printHTML('تقرير الفترة من '+_rptFmt(_rpt.from)+' إلى '+_rptFmt(_rpt.to),body);
+};
+function printMembersRange(){
+  let r=_rptRangeData();
+  let body='<table><thead><tr><th>الكود</th><th>الاسم</th><th>حاضر</th><th>غائب</th><th>%</th></tr></thead><tbody>'
+    +(r.members.length?r.members.map(function(m){return '<tr><td>'+_qe(m.code)+'</td><td>'+_qe(m.name)+'</td><td class="present">'+m.p+'</td><td class="absent">'+m.a+'</td><td>'+(m.p+m.a?Math.round(m.p/(m.p+m.a)*100):0)+'%</td></tr>';}).join(''):'<tr><td colspan="5" style="text-align:center">لا يوجد</td></tr>')
+    +'</tbody></table>';
+  _printHTML('حضور وغياب الأعضاء من '+_rptFmt(_rpt.from)+' إلى '+_rptFmt(_rpt.to),body);
+}
+
 </script>
 
 </body>
