@@ -6238,6 +6238,13 @@ async function showPwaCheck(){
   +'.hm-pg button{min-width:30px;height:30px;border:1px solid var(--bd);background:#fff;border-radius:7px;font-weight:700;cursor:pointer}'
   +'.hm-pg button.on{background:var(--p);color:#fff;border-color:var(--p)}'
   +'.hm-star{font-weight:800;color:#b45309}'
+  +'.hm-svcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}'
+  +'.hm-svc{background:#fff;border:1.5px solid #dbe6ff;border-radius:14px;padding:14px;text-align:right;cursor:pointer;display:flex;flex-direction:column;gap:6px;font-family:inherit;transition:.15s}'
+  +'.hm-svc:hover{border-color:var(--p);box-shadow:0 6px 16px rgba(26,86,219,.15);transform:translateY(-1px)}'
+  +'.hm-svc-name{font-size:15px;font-weight:800;color:#0f2a5e}'
+  +'.hm-svc-total{font-size:12px;color:var(--txm);font-weight:700}'
+  +'.hm-svc-row{display:flex;gap:5px;flex-wrap:wrap}'
+  +'.hm-svc-open{font-size:11px;color:var(--p);font-weight:700;margin-top:2px}'
   +'@media(min-width:700px){.hm-cards{grid-template-columns:2fr repeat(4,1fr)}.hm-go{grid-column:auto;grid-row:1}.hm-banner h2{font-size:24px}}'
   +'@media(min-width:1000px){.hm-grid{grid-template-columns:340px 1fr}}'
   /* القايمة الجانبية على الشاشات الكبيرة */
@@ -6262,9 +6269,11 @@ function _ptsAllowed(){
   let r=currentUser.role;
   return r==='superadmin'||r==='viewer'||r==='service_admin'||r==='section_admin'||r==='category_admin'||r==='year_admin'||r==='servant'||r==='theatre_servant';
 }
-function _hmStats(){
+function _hmIsAll(){return !!currentUser&&isSuperAdmin();}
+function _hmStats(svcId){
   let tk=todayKey();
   let scope=(getMyMembers()||[]).filter(_hmActive);
+  if(svcId!==undefined&&svcId!==null)scope=scope.filter(function(m){return (m.serviceId||'')===svcId;});
   let inScope={};scope.forEach(function(m){inScope[m.code]=1;});
   let recToday={},lastPresent={};
   (DB.records||[]).forEach(function(r){
@@ -6283,9 +6292,15 @@ function _hmStats(){
   return {scope:scope,status:status,lastPresent:lastPresent,total:total,present:present,started:started,
           absent:started?total-present:null,rate:(started&&total)?Math.round(present/total*1000)/10:null};
 }
+function _hmSvcName(id){
+  let s=(DB.services||[]).find(function(x){return x.id===id;});
+  return s?s.name:(id?id:'بدون خدمة');
+}
 function _hmScopeNote(){
   let r=currentUser.role;
-  if(r==='superadmin'||r==='viewer')return 'الإحصائيات دي لكل الخدمات والأعضاء';
+  if(r==='superadmin'||r==='viewer'){
+    return _hmState.svc!==null?('الإحصائيات دي لخدمة '+_hmSvcName(_hmState.svc)+' بس'):'الإحصائيات دي لكل الخدمات والأعضاء';
+  }
   let svc=getServiceName(currentUser.serviceId)||'';
   if(r==='servant'||r==='theatre_servant'){
     let g=currentUser.groupId?getGroupName(currentUser.groupId):'';
@@ -6313,15 +6328,56 @@ function _hmActivity(st){
   }
   return items;
 }
+// كروت الخدمات (للمسئول العام والمراقب): أرقام كل خدمة لوحدها
+function _hmSvcCards(st){
+  let list=(DB.services||[]).map(function(sv){return {id:sv.id,name:sv.name};});
+  let known={};list.forEach(function(x){known[x.id]=1;});
+  if(st.scope.some(function(m){return !known[m.serviceId||''];}))list.push({id:'',name:'بدون خدمة'});
+  return list.map(function(sv){
+    let ms=st.scope.filter(function(m){return sv.id===''?!known[m.serviceId||'']:(m.serviceId===sv.id);});
+    let present=ms.filter(function(m){return st.status[m.code]==='حاضر';}).length;
+    let started=ms.some(function(m){return st.status[m.code];});
+    let total=ms.length;
+    return {id:sv.id,name:sv.name,total:total,present:present,absent:started?total-present:null,rate:(started&&total)?Math.round(present/total*100):null};
+  });
+}
 
 /* ---------- الصفحة الرئيسية ---------- */
-let _hmState={q:'',page:1};
+let _hmState={q:'',page:1,svc:null};
 const _HM_PER=8;
+function homeOpenSvc(id){_hmState.svc=id;_hmState.q='';_hmState.page=1;renderHomePage(document.getElementById('pagesArea'));}
+function homeBackSvcs(){_hmState.svc=null;_hmState.q='';_hmState.page=1;renderHomePage(document.getElementById('pagesArea'));}
 function renderHomePage(area){
-  let st=_hmStats();
+  if(!area)return;
+  let all=_hmIsAll();
+  let overview=all&&_hmState.svc===null;
+  let st=_hmStats(all&&_hmState.svc!==null?_hmState.svc:undefined);
   let uname=currentUser.role==='viewer'?'المسئول العام':(currentUser.name||'');
   let acts=_hmActivity(st);
   let rateTxt=st.rate==null?'—':(st.rate+'%');
+  let r=currentUser.role;
+  let tableTitle=all?('👥 '+_hmSvcName(_hmState.svc)+' ('+st.total+')'):(r==='servant'||r==='theatre_servant')?'👥 مخدومو مجموعتي':(r==='service_admin')?'👥 مخدومو الخدمة':'👥 مخدومو نطاقي';
+  let main;
+  if(overview){
+    let cards=_hmSvcCards(st);
+    main='<div class="card"><div class="card-title">🏛 الخدمات ('+cards.length+')</div>'
+      +(cards.length?'<div class="hm-svcs">'+cards.map(function(c){
+        return '<button type="button" class="hm-svc" onclick="homeOpenSvc(\''+_qe(c.id)+'\')">'
+          +'<div class="hm-svc-name">🏛 '+_qe(c.name)+'</div>'
+          +'<div class="hm-svc-total">'+c.total+' مخدوم</div>'
+          +'<div class="hm-svc-row"><span class="hm-chip hm-ok">✓ '+c.present+'</span>'
+          +'<span class="hm-chip '+(c.absent==null?'hm-na':'hm-no')+'">✕ '+(c.absent==null?'—':c.absent)+'</span>'
+          +'<span class="hm-chip hm-na">'+(c.rate==null?'—':c.rate+'%')+'</span></div>'
+          +'<div class="hm-svc-open">افتح الخدمة ←</div></button>';
+      }).join('')+'</div>':'<div style="text-align:center;color:var(--txm);padding:20px">لا يوجد خدمات</div>')
+      +'</div>';
+  }else{
+    main='<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap"><div class="card-title" style="margin-bottom:0">'+_qe(tableTitle)+'</div>'
+      +(all?'<button type="button" class="btn bw" style="font-size:12px" onclick="homeBackSvcs()">→ كل الخدمات</button>':'')+'</div>'
+      +'<input id="hmSearch" placeholder="🔍 بحث عن اسم المخدوم أو كوده..." oninput="homeFilter(true)" style="width:100%;margin-bottom:8px;padding:9px 12px;border:1.5px solid var(--bd);border-radius:9px;font-size:13px;outline:none">'
+      +'<div class="tbl-wrap"><table><thead><tr><th>الاسم</th><th>الحالة اليوم</th><th>آخر حضور</th><th>⭐ النقط</th><th></th></tr></thead><tbody id="hmTbody"></tbody></table></div>'
+      +'<div id="hmPg" class="hm-pg"></div></div>';
+  }
   area.innerHTML='<div class="hm-wrap">'
    +'<div class="hm-banner"><div><h2>مرحباً بك في نظام الحضور الموحد</h2><p>أهلاً '+_qe(uname)+' — تابع حضور مخدوميك في خدمتك</p></div><div class="hm-art">⛪</div></div>'
    +'<div class="hm-cards">'
@@ -6335,19 +6391,21 @@ function renderHomePage(area){
      +'<div><div class="card"><div class="card-title">🕘 آخر الأنشطة</div>'
        +(acts.length?acts.map(function(a){return '<div class="hm-act"><div class="hm-dot" style="background:'+a.bg+'">'+a.icon+'</div><div style="flex:1;min-width:0"><div style="font-weight:700;font-size:12px">'+_qe(a.t)+'</div><div style="font-size:11px;color:var(--txm)">'+_qe(a.sub)+'</div></div></div>';}).join(''):'<div style="color:var(--txm);font-size:12px;padding:8px 0">لا يوجد نشاط لسه</div>')
        +'</div><div class="hm-note">ℹ️ '+_qe(_hmScopeNote())+'</div></div>'
-     +'<div class="card"><div class="card-title">👥 مخدومو مجموعتي</div>'
-       +'<input id="hmSearch" placeholder="🔍 بحث عن اسم المخدوم..." oninput="homeFilter(true)" style="width:100%;margin-bottom:8px;padding:9px 12px;border:1.5px solid var(--bd);border-radius:9px;font-size:13px;outline:none">'
-       +'<div class="tbl-wrap"><table><thead><tr><th>الاسم</th><th>الحالة اليوم</th><th>آخر حضور</th><th>⭐ النقط</th><th></th></tr></thead><tbody id="hmTbody"></tbody></table></div>'
-       +'<div id="hmPg" class="hm-pg"></div></div>'
+     +main
    +'</div></div>';
-  _hmState.q='';_hmState.page=1;
-  homeFilter(false);
+  if(!overview){
+    let el=document.getElementById('hmSearch');
+    if(el)el.value=_hmState.q||'';
+    homeFilter(false);
+  }
 }
 function homeFilter(reset){
   if(reset)_hmState.page=1;
-  let st=_hmStats();
+  if(_hmIsAll()&&_hmState.svc===null)return;
+  let st=_hmStats(_hmIsAll()?_hmState.svc:undefined);
   let el=document.getElementById('hmSearch');
   let q=((el&&el.value)||'').trim().toLowerCase();
+  _hmState.q=(el&&el.value)||'';
   let list=st.scope.filter(function(m){return !q||String(m.name||'').toLowerCase().indexOf(q)>=0||String(m.code||'').toLowerCase().indexOf(q)>=0;});
   list.sort(function(a,b){return String(a.name||'').localeCompare(String(b.name||''),'ar');});
   let pages=Math.max(1,Math.ceil(list.length/_HM_PER));
@@ -6377,7 +6435,7 @@ function homeFilter(reset){
   }
 }
 function homePage(n){
-  let st=_hmStats();
+  let st=_hmStats(_hmIsAll()?_hmState.svc:undefined);
   let pages=Math.max(1,Math.ceil(st.scope.length/_HM_PER));
   _hmState.page=Math.max(1,Math.min(n,pages));
   homeFilter(false);
@@ -6749,6 +6807,7 @@ buildUI=function(){
   let btn=document.createElement('button');
   btn.textContent='🏠 الرئيسية';
   btn.setAttribute('onclick',"switchTab('home',this)");
+  _hmState.svc=null;_hmState.q='';_hmState.page=1;
   bar.insertBefore(btn,bar.firstChild);
   if(_secAllowed()){
     let sb=document.createElement('button');
