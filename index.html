@@ -918,7 +918,7 @@ function viewServantGroup(groupId, servantName){
             <div style="font-weight:700;font-size:12px">${m.name}</div>
             <div style="font-size:10px;color:var(--txm)">${m.code} · ${m.grade||''}</div>
           </div>
-          <span class="tag ${present?'tag-g':'tag-r'}">${present?'حاضر — '+present.time:'لم يُسجَّل'}</span>
+          <span style="display:flex;align-items:center;gap:6px"><span class="tag ${present?'tag-g':'tag-r'}">${present?'حاضر — '+present.time:'لم يُسجَّل'}</span>${(present&&DB.todayAtt&&DB.todayAtt[m.code]&&!(DB.closedGroups&&DB.closedGroups[groupId]===tkey))?`<button type="button" class="btn br" title="إلغاء الحضور" style="font-size:11px;padding:2px 8px" onclick="cancelAtt('${m.code}','${groupId}','${servantName}')">✕</button>`:''}</span>
         </div>`;
       }).join('')}
     </div>
@@ -989,7 +989,7 @@ function renderAttList(members){
       <div style="font-weight:700;font-size:13px">${m.name}</div>
       <div style="font-size:10px;color:var(--txm)">${m.code} · ${m.grade||''}</div>
     </div>
-    <div style="font-size:11px;color:var(--g);font-weight:700">${DB.todayAtt[m.code].time||''}</div>
+    <div style="display:flex;align-items:center;gap:8px"><div style="font-size:11px;color:var(--g);font-weight:700">${DB.todayAtt[m.code].time||''}</div><button type="button" class="btn br" title="إلغاء الحضور" style="font-size:11px;padding:2px 8px" onclick="cancelAtt('${m.code}')">✕</button></div>
   </div>`).join('');
 }
 
@@ -1043,7 +1043,7 @@ function doAtt(){
   }
   let t=nowT();
   DB.todayAtt[m.code]={time:t,byName:_actorName()};
-  _localAtt[m.code]={time:t,byName:_actorName()};
+  _localAtt[m.code]={time:t,byName:_actorName()};if(_pending.todayAttRemove)_pending.todayAttRemove=_pending.todayAttRemove.filter(function(c){return c!==m.code;});
   lsave();
   let attList=document.getElementById('attList');
   if(attList)attList.innerHTML=renderAttList(getMyMembers());
@@ -2357,6 +2357,7 @@ function _accumulatePending(opts){
   if(opts.archivesAdd)_pending.archivesAdd=(_pending.archivesAdd||[]).concat(opts.archivesAdd);
   if(opts.closedGroupsAdd)_pending.closedGroupsAdd=Object.assign({},_pending.closedGroupsAdd||{},opts.closedGroupsAdd);
   if(opts.closedGroupsRemove)_pending.closedGroupsRemove=(_pending.closedGroupsRemove||[]).concat(opts.closedGroupsRemove);
+  if(opts.todayAttRemove)_pending.todayAttRemove=(_pending.todayAttRemove||[]).concat(opts.todayAttRemove);
   if(opts.resetClosedGroups){_pending.resetClosedGroups=true;delete _pending.closedGroupsAdd;}
   if(opts.closedDate!==undefined)_pending.closedDate=opts.closedDate;
   if(opts.todayDate!==undefined)_pending.todayDate=opts.todayDate;
@@ -2430,6 +2431,7 @@ function _applyPendingMerge(cl){
   }else{
     DB.todayAtt=Object.assign({},cl.todayAtt||{},_localAtt||{});
   }
+  (_pending.todayAttRemove||[]).forEach(function(c){if(typeof _localAtt!=='undefined'&&_localAtt[c])return;delete DB.todayAtt[c];});
   if(_pending.churchName!==undefined)DB.churchName=_pending.churchName;
 }
 
@@ -7076,6 +7078,25 @@ function printMembersRange(){
     +(r.members.length?r.members.map(function(m){return '<tr><td>'+_qe(m.code)+'</td><td>'+_qe(m.name)+'</td><td class="present">'+m.p+'</td><td class="absent">'+m.a+'</td><td>'+(m.p+m.a?Math.round(m.p/(m.p+m.a)*100):0)+'%</td></tr>';}).join(''):'<tr><td colspan="5" style="text-align:center">لا يوجد</td></tr>')
     +'</tbody></table>';
   _printHTML('حضور وغياب الأعضاء من '+_rptFmt(_rpt.from)+' إلى '+_rptFmt(_rpt.to),body);
+}
+
+/* ============================================================
+   إلغاء تسجيل حضور (✕) — قبل القفل، للخادم ولمسئول الخدمة في نطاقه
+   ============================================================ */
+function cancelAtt(code,groupId,servantName){
+  let m=(DB.members||[]).find(function(x){return x.code===code;});
+  if(!m||!DB.todayAtt||!DB.todayAtt[code]){toast('الاسم ده مش مسجّل حاضر','warn');return;}
+  if(isSuperAdmin()){toast('المسئول العام للمشاهدة بس','warn');return;}
+  if(DB.closedGroups&&DB.closedGroups[m.groupId]===todayKey()){toast('المجموعة مقفولة — استخدم «إعادة فتح» الأول','warn');return;}
+  if(!(getMyMembers()||[]).some(function(x){return x.code===code;})){toast('العضو ده مش من نطاقك','warn');return;}
+  showModal('✕ إلغاء الحضور','إلغاء حضور '+m.name+'؟ هيرجع «لم يُسجَّل».','إلغاء الحضور',async function(){
+    delete DB.todayAtt[code];
+    if(typeof _localAtt!=='undefined')delete _localAtt[code];
+    logActivity('إلغاء حضور '+m.name);
+    renderAttendPage();
+    if(groupId)viewServantGroup(groupId,servantName||'');
+    await saveDB({todayAttRemove:[code]});
+  },'danger');
 }
 
 </script>
